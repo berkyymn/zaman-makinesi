@@ -63,9 +63,9 @@ Windows masaüstü uygulaması.
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
 │ (saat) 3 video · 5 çıktı  2 / 5 tamamlandı · 1 hata             [⚙ Ayarlar•] │
-│ [+ Video ekle] ☐ Yeni videolara son girilen tarihi yaz  Saat şablonu: [Standart ▾]  [Bitenleri temizle] [Hepsini temizle] │
+│ [+ Video ekle] ☐ Yeni videolara son girilen tarihi yaz  Varsayılan saat şablonu: [Standart ▾]  [Bitenleri temizle] [Hepsini temizle] │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ [kare] toplanti.mp4  [12.10.2026 14:30:00] [Varsayılan (Standart) ▾] (okey veren adam) Tamamlandı · 42 sn sürdü   Göster │
+│ [kare] toplanti.mp4  [12.10.2026 14:30:00] [Standart ▾] (okey veren adam) Tamamlandı · 42 sn sürdü   Göster │
 │        02:14 · 1080p [13.10.2026 09:00:00] [Şablon 1 ▾] (koşan adam) ███░░ %42 · 12 sn          ✕ İptal │
 │        Kaldır        + Tarih ekle   ✕ İptal                                       │
 │ [kare] sahne.mov     [31.02.2026 25:00:00]  Geçersiz tarih                        │
@@ -166,7 +166,7 @@ sağda ayar):
 | Çıktı klasörü | yol (ortadan kısaltılmış) + **Aç** + **Değiştir** (işlem sürerken pasif) |
 | Aylara göre klasörle | onay kutusu; altında "Ör. 2026-10 Ekim klasörüne…" / "Kapalı: hepsi doğrudan…" |
 | Hızlandırma | kısa ad "⚡ Intel Quick Sync" / "⚡ NVIDIA NVENC" / "⚡ AMD AMF" / "⚙️ İşlemci" + **Yeniden ölç**; altında "Bu bilgisayar için ölçülüp seçildi · düşük güç" |
-| Saat şablonları | "2 kayıtlı şablon · varsayılan: Şablon 1" + **Yönet** (bkz. bölüm 5) |
+| Saat şablonları | "2 kayıtlı şablon · varsayılan: Şablon 1" + **Düzenle** (bkz. bölüm 5) |
 | Güncelleme | "Son kontrol: bugün 14:07" + **Denetle**; yeni sürüm varsa "🎉 Yeni sürüm hazır: 1.0.8" + mavi **Şimdi güncelle** |
 
 Altta **Hata kaydını aç**, **Teşhis bilgisini kopyala** (bağlantılar) ve **Kapat**. Ayarlar butonunda yeni sürüm
@@ -194,33 +194,46 @@ videoya göre seçebilsin.
   varsa sonuna "(2)" eklenir; "Standart" adı ayrılmıştır.
 
 ### Şablon düzenleyici
-- Açıldığı yerler: ana ekrandaki **Saat şablonu** seçiminde ya da bir tarihin şablon seçiminde
-  **"+ Yeni şablon…"**; Ayarlar → Saat şablonları → **Yönet** → **+ Yeni şablon** / **Düzenle**.
+- Açıldığı yerler: ana ekrandaki **Varsayılan saat şablonu** seçiminde ya da bir tarihin şablon seçiminde
+  **"+ Yeni şablon oluştur…"**; Ayarlar → Saat şablonları → **Düzenle** → **+ Yeni şablon oluştur** / **Düzenle**.
 - Önizlemede **videonun ilk karesi** gösterilir: tarih satırından açılınca o video, değilse listedeki ilk video;
   liste boşsa "Bir video seçin ya da buraya sürükleyip bırakın" + **Video seç**. Video değiştirilebilir.
 - Yeni şablon, o videoda **Standart görünümün olduğu yerden** başlar.
-- **Yeri:** ▲ ◀ ▶ ▼ okları (her basış görüntünün %0,5'i; basılı tutunca kayar), **Sol üst / Sağ üst / Sol alt /
+- **Saatin yeri:** ▲ ◀ ▶ ▼ okları (her basış görüntünün %0,5'i; basılı tutunca kayar), **Sol üst / Sağ üst / Sol alt /
   Sağ alt** (kenardan %2 boşlukla), kutuyu **fareyle sürükleme** (kutunun dışına tıklanırsa kutu oraya gelir)
-  ve klavyedeki ok tuşları.
+  ve klavyedeki ok tuşları (ad yazılırken oklar yazıda gezer, kutuyu oynatmaz). Kutu hiçbir yolla görüntünün
+  dışına çıkamaz.
 - **Yazı boyutu:** kaydırıcı + **− / +** (kısa kenarın ‰15–‰120'si); altında "50 px (bu videoda)". Kutu, yakın
   olduğu kenara yapışık büyür/küçülür (sağ alttaki kutu büyüyünce köşede kalır).
 - Her değişiklik önizlemede **anında** görünür (saat, gerçek işlemle aynı yazı tipi ve kutuyla çizilir).
-- **[Vazgeç] [Kaydet]**. Kaydedilen şablon, açıldığı seçim kutusunda hemen seçilir.
+- Ad boş bırakılırsa sıradaki "Şablon N" verilir. Açılamayan dosyada "… açılamadı" yazar, çökmez.
+- **[Vazgeç] [Kaydet]**. Kaydedilen şablon, açıldığı seçim kutusunda hemen seçilir: ana ekrandan açıldıysa
+  varsayılan olur; tarih satırından açıldıysa sadece o tarihe seçilir.
 
 ### Seçim
-- **Ana ekran → "Saat şablonu:"** = **varsayılan** (saklanır, `default_template`); işlem sürerken kilitlidir.
-- **Her tarihin yanında** seçim kutusu: ilk seçenek **"Varsayılan (…)"** (ana ekrandaki seçime uyar; ana ekranda
-  değişince bunlar da değişir), sonra **Standart**, kayıtlı şablonlar ve **"+ Yeni şablon…"**. Kullanıcı hiçbir
-  şey seçmezse bütün tarihler varsayılanla işlenir. Biten ya da işlenen satırda kilitlidir.
+- **Ana ekran → "Varsayılan saat şablonu:"** (saklanır, `default_template`); işlem sürerken kilitlidir.
+- **Her tarihin yanında** seçim kutusu: **Standart**, kayıtlı şablonlar ve **"+ Yeni şablon oluştur…"**. Kutu her
+  zaman o tarihin **gerçekten kullanılacak** şablonunun adını gösterir. Kullanıcı dokunmadıkça varsayılanı gösterir
+  ve ana ekranda varsayılan değişince o da değişir; elle başka şablon seçilen tarih kendi seçimini korur
+  (varsayılanın kendisi seçilirse yine varsayılana uyar). Biten ya da işlenen satırda kilitlidir; hata/iptal
+  olmuş satırda şablon değişirse satır yeniden "hazır" olur.
+- 1.0.15 öncesi taslakta tarih satırlarında "Varsayılan (Standart)" diye ayrı bir seçenek vardı; "Standart" ile
+  yan yana kafa karıştırdığı için kaldırıldı.
 - Aynı videoya aynı tarih farklı şablonlarla eklenebilir; her biri ayrı çıktıdır.
 - **Çıktı adı:** Standart'ta değişmez; şablonluda sonuna şablon adı eklenir:
   `deniz_kenari_12_10_2026_14_30_00_Şablon-1.mp4` (boşluk ve işaretler "-" olur).
 
 ### Yönetme ve silme
-- Ayarlar → Saat şablonları → **Yönet**: Standart (sabit) + kayıtlı şablonlar, her birinde **Düzenle** / **Sil**.
 - Silme onay ister ("…silinsin mi?" **[Sil] [Vazgeç]**, varsayılan Vazgeç). Silinen şablonu seçmiş tarihler
-  "Varsayılan"a döner; silinen şablon varsayılansa varsayılan Standart olur. Üretilmiş videolar değişmez.
+  varsayılana döner; silinen şablon varsayılansa varsayılan Standart olur. Üretilmiş videolar değişmez.
+- Ayarlar → Saat şablonları → **Düzenle**: Standart (sabit, "Sol üstte, küçük · değiştirilemez") + kayıtlı
+  şablonlar, her birinde **Düzenle** / **Sil**.
+- Kayıt bozuksa (elle düzenleme, yarım yazma) geçersiz şablonlar atlanır, hata kaydına yazılır; uygulama açılır.
 - Teşhis raporunda her iş için şablon türü (`standart` / `özel`) kaydedilir (ad değil).
+- **Teknik not (çökme dersi):** şablon değişikliği sinyalini (`STORE.changed`) sadece ana pencere dinler ve seçim
+  kutularını/satırları kendisi günceller. Silinebilen pencere ve satırlar bu sinyale doğrudan bağlanmaz; bağlı
+  kalıp silindiklerinde Mac'te uygulama düşüyordu. Ayarlar ve şablon pencereleri `run_dialog` ile açılır,
+  kapanınca silinir.
 - Hız ölçümü (`tune`) Standart görünümle yapılır; şablonlar ölçümü etkilemez (`TUNE_VERSION` değişmedi).
 
 ## 6. Hız: video işleme ve en hızlı ayar

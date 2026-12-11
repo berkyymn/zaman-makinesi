@@ -307,56 +307,235 @@ check("ölçüm: iptal butonu yok", not hasattr(w.tune_overlay, "skip"))
 
 # --- Saat şablonları ---------------------------------------------------------------------
 import cv2
-check("şablon: başta sadece Standart var", gui.STORE.items == [] and gui.STORE.default_id == gui.STANDARD)
-ed = gui.TemplateEditor(w, video=files[0]); ed.show(); pump(300)
-x0 = ed.template["x"]
-ed._nudge(1, 0); pump()
-check("şablon: sağ ok kutuyu sağa kaydırır", ed.template["x"] > x0)
-ed._corner(1, 1); ed.slider.setValue(70); pump(200)
-font_px, bx, by, pad = gui.main.style_values(ed.template, 1280, 720)
-box = gui.main.TextRenderer(font_px, pad)
-check("şablon: sağ alt köşeye konup büyütülünce köşede kalır, görüntünün içinde",
-      font_px > 40 and 1240 <= bx + box.w * 1.06 <= 1281 and 690 <= by + box.h * 1.06 <= 721)
-shot(ed, "14_sablon_duzenleyici.png")
-ed._save(); pump()
-tpl = gui.STORE.items[0] if gui.STORE.items else {}
-check("şablon: 'Şablon 1' adıyla kaydedildi", tpl.get("name") == "Şablon 1")
-check("şablon: ana ekrandaki seçimde görünüyor", w.template_combo.findData(tpl.get("id")) >= 0)
+from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtWidgets import QToolButton
+import shiboken6
 
-w.clear_finished(); pump(300)
-for v in list(w.videos):
-    w.remove_video(v)
-pump(300)
-w.remember.setChecked(False)
-w.add_paths([files[0]]); pump(300); tv = w.videos[-1]
-tv.dates[0].edit.setText("03.03.2026 03:03:03"); tv.add_date(); tv.dates[1].edit.setText("03.03.2026 03:03:03"); pump()
-check("şablon: aynı tarih aynı şablonla iki kez eklenemez", tv.dates[1].problem.startswith("Bu tarih"))
-tv.dates[1].template_combo.current = tpl["id"]; tv.dates[1].template_combo.reload(); tv.dates[1]._template_chosen(tpl["id"]); pump()
-check("şablon: aynı tarih farklı şablonla eklenebilir", tv.dates[1].problem == "")
-shot(w, "15_sablon_satirlar.png")
-answers[:] = [True, True]; w.run_or_stop(); pump(100); wait_worker(w)
-std_out = gui.output_path(w.out_dir, tv.path, tv.dates[0].value())
-tpl_out = gui.output_path(w.out_dir, tv.path, tv.dates[1].value(), True, "Şablon 1")
-check("şablon: iki ayrı çıktı, şablonlunun adında şablon var",
-      std_out.exists() and tpl_out.exists() and tpl_out.name.endswith("_Şablon-1.mp4"))
+
+def flush_deletes():
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    pump()
+
 
 def dark(path, x, y, w_, h_):
     cap = cv2.VideoCapture(str(path)); ok, fr = cap.read(); cap.release()
     return ok and fr[y:y + h_, x:x + w_].mean() < 40
 
+
+def first_frame_size(path):
+    cap = cv2.VideoCapture(str(path)); ok, fr = cap.read(); cap.release()
+    return (fr.shape[1], fr.shape[0]) if ok else None
+
+
+def reset_list():
+    w.clear_finished(); pump(300)
+    for v in list(w.videos):
+        w.remove_video(v)
+    pump(300)
+
+
+check("şablon: başta sadece Standart var", gui.STORE.items == [] and gui.STORE.default_id == gui.STANDARD)
+check("şablon: ana ekran etiketi 'Varsayılan saat şablonu'",
+      any(l.text() == "Varsayılan saat şablonu:" for l in w.findChildren(gui.QLabel)))
+std_filter = main.drawtext_filter(datetime(2026, 1, 1))
+check("şablon: Standart filtre çözünürlükten bağımsız ve eskisiyle aynı ölçüler",
+      std_filter == main.drawtext_filter(datetime(2026, 1, 1), None, 3840, 2160)
+      and "fontsize=30" in std_filter and "boxborderw=4" in std_filter and "x=28" in std_filter and "y=64" in std_filter)
+
+# Düzenleyici: video olmadan
+ed = gui.TemplateEditor(w); ed.show(); pump(200)
+check("düzenleyici: video yokken 'video seçin' alanı", ed.empty.isVisible() and not ed.canvas.isVisible()
+      and "1080p" in ed.size_label.text())
+ed.load_video(VIDEOS / "not.txt"); pump()
+check("düzenleyici: açılamayan dosya uyarısı, çökme yok", "açılamadı" in ed.video_name.text() and ed.frame is None)
+ed.load_video(files[0]); pump(200)
+check("düzenleyici: video yüklenince ilk kare görünür", ed.canvas.isVisible() and ed.frame is not None)
+std_like = main.style_values(ed.template, 1280, 720)
+check("düzenleyici: yeni şablon Standart'ın yerinden başlar", std_like == (30, 24, 60, 4))
+x0 = ed.template["x"]
+ed._nudge(1, 0); pump()
+check("düzenleyici: sağ ok kutuyu sağa kaydırır", ed.template["x"] > x0)
+for _ in range(20):
+    ed._nudge(-1, -1)
+check("düzenleyici: sol üst kenarda durur, dışarı çıkmaz", ed.template["x"] == 0 and ed.template["y"] == 0)
+ed.setFocus(); QTest.keyClick(ed, Qt.Key_Down); pump()
+check("düzenleyici: klavye oku kutuyu taşır", ed.template["y"] > 0)
+ed.name.setFocus(); y1 = ed.template["y"]; QTest.keyClick(ed.name, Qt.Key_Down); pump()
+check("düzenleyici: ad yazılırken oklar kutuyu oynatmaz", ed.template["y"] == y1)
+ed._dragged(5000, 5000); pump()
+fp, dx, dy, pd = main.style_values(ed.template, 1280, 720); rb = main.TextRenderer(fp, pd)
+check("düzenleyici: dışarı sürüklenen kutu görüntü içinde kalır", dx + rb.w * 1.06 <= 1281 and dy + rb.h * 1.06 <= 721)
+ed._corner(1, 1); ed.slider.setValue(70); pump(200)
+font_px, bx, by, pad = main.style_values(ed.template, 1280, 720)
+box = main.TextRenderer(font_px, pad)
+check("düzenleyici: sağ alt köşeye konup büyütülünce köşede kalır, görüntünün içinde",
+      font_px > 40 and 1240 <= bx + box.w * 1.06 <= 1281 and 690 <= by + box.h * 1.06 <= 721)
+ed.slider.setValue(120); pump()
+fmax, mx, my, mpad = main.style_values(ed.template, 1280, 720); mb = main.TextRenderer(fmax, mpad)
+check("düzenleyici: en büyük boyutta da yazı görüntüye sığar", mx >= 0 and mx + mb.w * 1.06 <= 1281)
+ed.slider.setValue(70); pump()
+check("düzenleyici: boyut yazısı px gösterir", ed.size_label.text().startswith(f"{font_px} px"))
+shot(ed, "14_sablon_duzenleyici.png")
+ed.name.setText("   ")
+ed._save(); pump()
+tpl = gui.STORE.items[0] if gui.STORE.items else {}
+check("şablon: boş ad 'Şablon 1' olarak kaydedildi", tpl.get("name") == "Şablon 1")
+check("şablon: ana ekrandaki seçimde görünüyor", w.template_combo.findData(tpl.get("id")) >= 0)
+check("şablon: kaydetmek varsayılanı değiştirmez", gui.STORE.default_id == gui.STANDARD)
+
+ed = gui.TemplateEditor(w, video=files[0]); ed.reject(); pump()
+check("şablon: Vazgeç kaydetmez", len(gui.STORE.items) == 1)
+ed = gui.TemplateEditor(w, video=files[0]); ed.name.setText("Şablon 1"); ed._save(); pump()
+check("şablon: aynı ad '(2)' ile ayrılır", gui.STORE.items[-1]["name"] == "Şablon 1 (2)")
+ed = gui.TemplateEditor(w, video=files[0]); ed.name.setText("Standart"); ed._save(); pump()
+check("şablon: 'Standart' adı ayrılmış", gui.STORE.items[-1]["name"] == "Standart (2)")
+check("şablon: ad en çok 30 karakter", ed.name.maxLength() == 30)
+gui.STORE.delete(gui.STORE.items[-1]["id"]); gui.STORE.delete(gui.STORE.items[-1]["id"]); pump()
+check("şablon: sonraki öneri 'Şablon 2'", gui.STORE.next_name() == "Şablon 2")
+
+# Dikey ve döndürülmüş video
+ed = gui.TemplateEditor(w, template=tpl, video=VIDEOS / "d_telefon.mp4"); ed.show(); pump(200)
+pf, px_, py_, ppad = main.style_values(ed.template, 360, 640); pb = main.TextRenderer(pf, ppad)
+check("düzenleyici: dikey videoda kutu görüntü içinde", px_ >= 0 and px_ + pb.w * 1.06 <= 361 and py_ + pb.h * 1.06 <= 641)
+shot(ed, "16_sablon_dikey.png"); ed.reject()
+rot = VIDEOS / "f_dondurulmus.mp4"
+subprocess.run([ff, "-loglevel", "error", "-display_rotation", "90", "-i", str(files[1]), "-c", "copy", str(rot)], check=True)
+rinfo = main.video_info(rot)
+check("döndürülmüş video: görünen boyut (360x640)", (rinfo["width"], rinfo["height"]) == (360, 640))
+ed = gui.TemplateEditor(w, template=tpl, video=rot); pump(100)
+check("düzenleyici: döndürülmüş videonun karesi de dik", ed.frame is not None and ed.frame.shape[:2] == (640, 360))
+ed.reject()
+
+# Ana ekran ve tarih satırları
+reset_list()
+w.remember.setChecked(False)
+w.add_paths([files[0]]); pump(300); tv = w.videos[-1]
+r0 = tv.dates[0]
+check("satır: şablon seçimi varsayılanı gösterir (Standart)", r0.template_combo.currentText() == "Standart")
+check("satır: seçenekler ad ad", [r0.template_combo.itemText(i) for i in range(r0.template_combo.count())]
+      == ["Standart", "Şablon 1", "+ Yeni şablon oluştur…"])
+r0.edit.setText("03.03.2026 03:03:03"); tv.add_date(); r1 = tv.dates[1]; r1.edit.setText("03.03.2026 03:03:03"); pump()
+check("satır: aynı tarih aynı şablonla iki kez eklenemez", r1.problem == "Bu tarih bu şablonla zaten ekli")
+r1.template_combo._picked(r1.template_combo.findData(tpl["id"])); pump()
+check("satır: aynı tarih farklı şablonla eklenebilir", r1.problem == "" and r1.effective_template() == tpl["id"])
+check("satır: diğer satırın seçimi değişmedi", r0.effective_template() == gui.STANDARD)
+shot(w, "15_sablon_satirlar.png")
+
+check("çıktı adı: Standart'ta değişmedi",
+      w.job_output(tv, r0).name == "a_deniz_03_03_2026_03_03_03.mp4" and w.job_output(tv, r0).parent.name.startswith("2026-03"))
+check("çıktı adı: şablonluda şablon adı eki", w.job_output(tv, r1).name == "a_deniz_03_03_2026_03_03_03_Şablon-1.mp4")
+w.monthly = False
+check("çıktı adı: aylara göre kapalıyken de ek var", w.job_output(tv, r1) == w.out_dir / "a_deniz_03_03_2026_03_03_03_Şablon-1.mp4")
+w.monthly = True
+
+# İşlerken kilit, sonra çıktılar
+answers[:] = [True, True]; w.run_or_stop(); pump(60)
+check("işlerken: ana ekrandaki şablon seçimi kilitli", w.worker and not w.template_combo.isEnabled())
+check("işlerken: satırdaki şablon seçimi kilitli", not r0.template_combo.isEnabled() and not r1.template_combo.isEnabled())
+wait_worker(w)
+check("bitince: ana ekrandaki seçim açık, biten satırınki kilitli",
+      w.template_combo.isEnabled() and not r1.template_combo.isEnabled())
+std_out, tpl_out = w.job_output(tv, r0), w.job_output(tv, r1)
+check("şablon: iki ayrı çıktı oluştu", r0.state == gui.DONE and r1.state == gui.DONE and std_out.exists() and tpl_out.exists())
 # Kutunun üst kenarındaki iç boşluk (yazı yok, düz siyah) kontrol edilir
 check("şablon: Standart çıktıda kutu sol üstte", dark(std_out, 26, 61, 40, 2))
 check("şablon: şablonlu çıktıda kutu sağ altta, sol üst boş", dark(tpl_out, bx + 4, by + 1, 40, 2)
       and not dark(tpl_out, 26, 61, 40, 2))
+check("şablon: çıktı boyutu girişle aynı", first_frame_size(tpl_out) == (1280, 720))
+jobs = gui.load_stats()["jobs"][-2:]
+check("teşhis: işte şablon türü var, adı yok", sorted(j.get("template") for j in jobs) == ["standart", "özel"]
+      and "Şablon" not in json.dumps(jobs, ensure_ascii=False))
 
-tv.add_date(); pump()
-gui.STORE.set_default(tpl["id"]); pump()
-check("şablon: varsayılan değişince yeni tarih 'Varsayılan (Şablon 1)' gösterir",
-      tv.dates[-1].template_combo.currentText() == "Varsayılan (Şablon 1)"
-      and tv.dates[-1].effective_template() == tpl["id"])
-gui.STORE.delete(tpl["id"]); pump()
-check("şablon: silinince varsayılan Standart'a döner", gui.STORE.default_id == gui.STANDARD
-      and w.template_combo.currentData() == gui.STANDARD and tv.dates[-1].effective_template() == gui.STANDARD)
+# Aynı çıktı tekrar: şablonlu dosya için de sorulur
+r1.set_state(gui.READY); r0.set_state(gui.READY); pump()
+answers[:] = [False]; w.run_or_stop(); pump(100); wait_worker(w)  # "Çıktı zaten var" -> Atla
+check("aynı çıktı: şablonlu dosya da 'zaten vardı'", r1.state == gui.EXISTS and r0.state == gui.EXISTS)
+
+# Hata/iptal satırında şablon değişince yeniden işlenebilir
+r1.set_state(gui.CANCELLED); pump()
+r1.template_combo._picked(r1.template_combo.findData(gui.STANDARD)); pump()
+check("satır: iptal edilmiş satırda şablon değişince 'hazır' olur", r1.state == gui.READY)
+check("satır: Standart seçilince tekrar aynı tarih uyarısı", r1.problem == "Bu tarih bu şablonla zaten ekli")
+r1.template_combo._picked(r1.template_combo.findData(tpl["id"])); pump()
+
+# Ana ekrandan yeni şablon: kaydedilen varsayılan olur
+def fake_editor(video=None, template=None):
+    e = gui.TemplateEditor(w, template=template, video=video); e._corner(1, 0); e._save(); return e.template
+w.open_template_editor = fake_editor
+w.template_combo._picked(w.template_combo.findData(gui.TemplateCombo.NEW)); pump()
+tpl2 = gui.STORE.items[-1]
+check("ana ekran: '+ Yeni şablon oluştur…' kaydedileni varsayılan yapar",
+      tpl2["name"] == "Şablon 2" and gui.STORE.default_id == tpl2["id"] and w.template_combo.currentData() == tpl2["id"])
+tv.add_date(); r2 = tv.dates[-1]; pump()
+check("satır: dokunulmamış satır yeni varsayılanı gösterir", r2.template_combo.currentText() == "Şablon 2"
+      and r2.effective_template() == tpl2["id"] and r0.template_combo.currentText() == "Şablon 2")
+check("satır: elle seçilen şablon varsayılan değişince korunur", r1.effective_template() == tpl["id"]
+      and r1.template_combo.currentText() == "Şablon 1")
+r2.template_combo._picked(r2.template_combo.findData(gui.TemplateCombo.NEW)); pump()
+tpl3 = gui.STORE.items[-1]
+check("satır: satırdan yeni şablon sadece o satıra seçilir",
+      r2.effective_template() == tpl3["id"] and gui.STORE.default_id == tpl2["id"])
+r2.template_combo._picked(r2.template_combo.findData(tpl2["id"])); pump()
+check("satır: varsayılanı seçen satır yine varsayılana uyar", r2.template_id is None)
+del w.open_template_editor
+
+# Düzenleme: ad değişince seçimler korunur
+edited = dict(tpl); edited["name"] = "Sağ alt büyük"
+ed = gui.TemplateEditor(w, template=edited, video=files[0]); ed._save(); pump()
+check("düzenle: yeni ad seçimlerde görünür, seçim korunur",
+      r1.template_combo.currentText() == "Sağ alt büyük" and r1.effective_template() == tpl["id"]
+      and len(gui.STORE.items) == 3)
+
+# Ayarlar ve yönetim penceresi
+sd = gui.SettingsDialog(w); sd.show(); pump()
+check("ayarlar: şablon satırı sayı ve varsayılanı gösterir", sd.templates_note.text() == "3 kayıtlı şablon · varsayılan: Şablon 2")
+check("ayarlar: 'Düzenle' butonu", any(b.text() == "Düzenle" for b in sd.findChildren(gui.QPushButton)))
+sd.close()
+td = gui.TemplatesDialog(w); td.show(); pump()
+shot(td, "17_sablon_yonetimi.png")
+names = [l.text() for l in td.findChildren(gui.QLabel) if l.objectName() == "rowTitle"]
+check("yönetim: Standart + 3 şablon, varsayılan işaretli", len(names) == 4 and "Şablon 2  · varsayılan" in names)
+
+def sil(name):
+    rows = [l.parent() for l in td.findChildren(gui.QLabel) if l.objectName() == "rowTitle" and l.text().startswith(name)]
+    btn = [b for b in rows[0].findChildren(QToolButton) if b.text() == "Sil"][0]
+    QTest.mouseClick(btn, Qt.LeftButton); pump(100); flush_deletes()
+
+answers[:] = [False]; sil("Sağ alt büyük")
+check("yönetim: silmede Vazgeç silmez", len(gui.STORE.items) == 3)
+answers[:] = [True]; sil("Sağ alt büyük")
+check("yönetim: gerçek tıklamayla sil, çökme yok", len(gui.STORE.items) == 2 and shiboken6.isValid(td)
+      and len([l for l in td.findChildren(gui.QLabel) if l.objectName() == "rowTitle"]) == 3)
+check("silinen şablonu seçen satır varsayılana döndü", r1.template_id is None
+      and r1.effective_template() == tpl2["id"] and r1.template_combo.currentText() == "Şablon 2")
+check("silinen şablonun çıktı adında 'Standart' eki yok", "_Standart" not in w.job_output(tv, r1).name)
+answers[:] = [True]; sil("Şablon 2")
+check("varsayılan silinince Standart olur", gui.STORE.default_id == gui.STANDARD
+      and w.template_combo.currentData() == gui.STANDARD and r0.template_combo.currentText() == "Standart")
+td.close()
+d = gui.TemplatesDialog(w); d.exec = lambda: 0; gui.run_dialog(d); flush_deletes()
+check("pencereler kapanınca silinir (bellekte birikmez)", not shiboken6.isValid(d))
+
+# Kayıt: yeniden açılınca aynı; bozuk kayıt açılışı düşürmez
+store2 = gui.TemplateStore(w.settings)
+check("kayıt: şablonlar ve varsayılan saklanır", [t["id"] for t in store2.items] == [t["id"] for t in gui.STORE.items]
+      and store2.default_id == gui.STORE.default_id)
+real = w.settings.value("templates")
+w.settings.setValue("templates", '[{"name": "eksik"}, 5, {"id": "ok", "name": "İyi", "size": 0.03, "x": 0.1, "y": 0.1}]')
+w.settings.setValue("default_template", "yok")
+bad = gui.TemplateStore(w.settings)
+check("kayıt: bozuk şablonlar atlanır, varsayılan Standart", [t["name"] for t in bad.items] == ["İyi"]
+      and bad.default_id == gui.STANDARD)
+w.settings.setValue("templates", "{bozuk json")
+check("kayıt: bozuk JSON açılışı düşürmez", gui.TemplateStore(w.settings).items == [])
+w.settings.setValue("templates", real); w.settings.setValue("default_template", gui.STORE.default_id)
+
+gui.apply_theme("dark")
+ed = gui.TemplateEditor(w, template=gui.STORE.items[0], video=files[0]); ed.show(); pump(200)
+shot(ed, "18_sablon_duzenleyici_koyu.png"); ed.reject(); gui.apply_theme("light")
+for t in list(gui.STORE.items):
+    gui.STORE.delete(t["id"])
+reset_list()
 
 # --- Teşhis bilgisi --------------------------------------------------------------------
 stats = gui.load_stats()

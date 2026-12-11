@@ -22,7 +22,7 @@ Yönetici izni gerekmez. Yeni sürüm çıktığında uygulama açılışta habe
    Aynı videodan farklı tarihlerle birden çok çıktı için **+ Tarih ekle**.
 3. **Videoları işle**'ye tıklayın. Biten videonun yanında Zaman Adam başparmağını kaldırır, **Göster** dosyayı açar.
 
-**Saatin yeri ve boyutu:** Ana ekrandaki **Saat şablonu** seçiminden **+ Yeni şablon…** deyin. Videonuzun ilk
+**Saatin yeri ve boyutu:** Ana ekrandaki **Varsayılan saat şablonu** seçiminden **+ Yeni şablon oluştur…** deyin. Videonuzun ilk
 karesinde saati oklarla, köşe butonlarıyla ya da fareyle yerleştirip boyutunu ayarlayın ve kaydedin. Seçtiğiniz
 şablon varsayılan olur; tek bir tarih için farklı şablonu tarihin yanındaki seçimden seçebilirsiniz.
 

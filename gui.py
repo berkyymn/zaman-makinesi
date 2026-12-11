@@ -1074,10 +1074,18 @@ class TemplateStore(QObject):
     def __init__(self, settings):
         super().__init__()
         self.settings = settings
+        self.items = []
         try:
-            self.items = json.loads(settings.value("templates", "[]"))
+            saved = json.loads(settings.value("templates", "[]"))
         except (TypeError, ValueError):
-            self.items = []
+            saved = []
+        # Bozuk/eksik kayıt uygulamayı açılışta düşürmesin: geçersiz şablonlar atlanır
+        for t in saved if isinstance(saved, list) else []:
+            try:
+                self.items.append({"id": str(t["id"]), "name": str(t["name"]), "size": float(t["size"]),
+                                   "x": float(t["x"]), "y": float(t["y"]), "created": float(t.get("created", 0))})
+            except (TypeError, KeyError, ValueError, AttributeError):
+                logging.warning("Geçersiz saat şablonu kaydı atlandı: %r", t)
         self.default_id = settings.value("default_template", STANDARD) or STANDARD
         if not self.get(self.default_id):
             self.default_id = STANDARD
@@ -1133,8 +1141,8 @@ class TemplateStore(QObject):
 
 
 class TemplateCombo(QComboBox):
-    """Saat şablonu seçimi. follow_default=True (tarih satırları): ilk seçenek "Varsayılan (…)", ana ekrandaki
-    seçime uyar. Son seçenek "+ Yeni şablon…" düzenleyiciyi açar; kaydedilen şablon seçilir."""
+    """Saat şablonu seçimi. follow_default=True (tarih satırları): kullanıcı seçmedikçe ana ekrandaki varsayılanı
+    gösterir ve ona uyar. Son seçenek "+ Yeni şablon oluştur…" düzenleyiciyi açar; kaydedilen şablon seçilir."""
     chosen = Signal(object)  # şablon kimliği; follow_default'ta None = varsayılana uy
     NEW = "__new__"
 
@@ -1145,7 +1153,6 @@ class TemplateCombo(QComboBox):
         self.video = None  # yeni şablon açılırken önizlemede gösterilecek video
         self.setFocusPolicy(Qt.ClickFocus)  # Tab sadece tarih alanları arasında gezsin
         self.setMinimumWidth(150)
-        STORE.changed.connect(self.reload)
         self.activated.connect(self._picked)
         self.reload()
 
@@ -1154,16 +1161,14 @@ class TemplateCombo(QComboBox):
             self.current = STORE.default_id
         self.blockSignals(True)
         self.clear()
-        if self.follow_default:
-            self.addItem(f"Varsayılan ({STORE.name(STORE.default_id)})", None)
         self.addItem("Standart", STANDARD)
         for t in STORE.items:
             self.addItem(t["name"], t["id"])
-        self.addItem("+ Yeni şablon…", self.NEW)
+        self.addItem("+ Yeni şablon oluştur…", self.NEW)
         if self.current is not None and not STORE.get(self.current) and self.current != STANDARD:
             self.current = None if self.follow_default else STANDARD  # silinen şablon
-        index = self.findData(self.current)
-        self.setCurrentIndex(max(index, 0))
+        shown = STORE.default_id if self.current is None else self.current
+        self.setCurrentIndex(max(self.findData(shown), 0))
         self.blockSignals(False)
 
     def _picked(self, index):
@@ -1174,6 +1179,8 @@ class TemplateCombo(QComboBox):
             if not template:
                 return
             data = template["id"]
+        if self.follow_default and data == STORE.default_id:
+            data = None  # varsayılan seçildi: ana ekrandaki seçim değişince bu da değişir
         self.current = data
         self.reload()
         self.chosen.emit(data)
@@ -1313,7 +1320,7 @@ class TemplateEditor(QDialog):
         hint.setWordWrap(True)
         side = QVBoxLayout()
         side.setSpacing(8)
-        side.addWidget(section("Yeri"))
+        side.addWidget(section("Saatin yeri"))
         side.addLayout(pad)
         side.addSpacing(4)
         side.addLayout(corners)
@@ -1503,8 +1510,8 @@ class TemplatesDialog(QDialog):
         box = QFrame()
         box.setObjectName("settingsList")
         box.setLayout(self.rows)
-        new = QPushButton("+  Yeni şablon")
-        new.clicked.connect(lambda: window.open_template_editor())
+        new = QPushButton("+  Yeni şablon oluştur")
+        new.clicked.connect(lambda: (window.open_template_editor(), self._refill()))
         close = QPushButton("Kapat")
         close.setObjectName("primary")
         close.clicked.connect(self.accept)
@@ -1515,7 +1522,7 @@ class TemplatesDialog(QDialog):
         title = QLabel("Saat şablonları")
         title.setObjectName("dialogTitle")
         sub = QLabel("Saatin videodaki yerini ve boyutunu şablon olarak kaydedin. Ana ekranda varsayılanı,\n"
-                     "her tarihin yanında da o çıktı için şablonu seçebilirsiniz.")
+                     "her tarihin yanında da sadece o çıktı için başka bir şablonu seçebilirsiniz.")
         sub.setObjectName("muted")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 18, 22, 18)
@@ -1525,7 +1532,6 @@ class TemplatesDialog(QDialog):
         layout.addWidget(box)
         layout.addLayout(bottom)
         layout.setSizeConstraint(QVBoxLayout.SetMinimumSize)
-        STORE.changed.connect(self._fill)
         self._fill()
 
     def _fill(self):
@@ -1548,12 +1554,12 @@ class TemplatesDialog(QDialog):
             name.setObjectName("rowTitle")
             h.addWidget(name, 1)
             if t is None:
-                fixed = QLabel("Uygulamanın kendi görünümü")
+                fixed = QLabel("Sol üstte, küçük · değiştirilemez")
                 fixed.setObjectName("small")
                 h.addWidget(fixed)
             else:
                 edit = QToolButton(text="Düzenle")
-                edit.clicked.connect(lambda _=False, t=t: self.main.open_template_editor(template=t))
+                edit.clicked.connect(lambda _=False, t=t: (self.main.open_template_editor(template=t), self._refill()))
                 remove = QToolButton(text="Sil")
                 remove.setObjectName("cancel")
                 remove.clicked.connect(lambda _=False, t=t: self._delete(t))
@@ -1566,6 +1572,11 @@ class TemplatesDialog(QDialog):
                "Bu şablonu seçmiş tarihler varsayılan şablona döner. Daha önce üretilmiş videolar değişmez.",
                "Sil", "Vazgeç", default_yes=False):
             STORE.delete(t["id"])
+            self._refill()
+
+    def _refill(self):
+        # Liste, tıklanan butonun kendi olayı bittikten sonra yeniden kurulur (buton silinirken kullanılmasın)
+        QTimer.singleShot(0, self, self._fill)
 
 
 class DateRow(QWidget):
@@ -1642,7 +1653,10 @@ class DateRow(QWidget):
             return None
 
     def effective_template(self):
-        return STORE.default_id if self.template_id is None else self.template_id
+        tid = self.template_id
+        if tid is None or (tid != STANDARD and not STORE.get(tid)):  # seçilen şablon silindiyse varsayılan
+            return STORE.default_id
+        return tid
 
     def _template_chosen(self, tid):
         self.template_id = tid
@@ -1814,7 +1828,6 @@ class VideoRow(QFrame):
         layout.addLayout(dates, 1)
 
         self.add_btn.setVisible(self.readable)
-        STORE.changed.connect(self.validate)
         if self.readable:
             self.add_date()
 
@@ -1996,6 +2009,14 @@ class Worker(QThread):
 # Pencereler
 # =============================================================================
 
+def run_dialog(dialog):
+    """Pencereyi açar, kapanınca siler (her açılışta yenisi kurulur; eskiler bellekte birikmesin)."""
+    try:
+        return dialog.exec()
+    finally:
+        dialog.deleteLater()
+
+
 def ask(parent, title, text, details, yes, no, default_yes=True):
     """Büyük, açık butonlu soru penceresi. yes tıklanırsa True döner."""
     box = QMessageBox(parent)
@@ -2076,9 +2097,8 @@ class SettingsDialog(QDialog):
 
         # Saat şablonları
         self.templates_note = QLabel()
-        templates_btn = QPushButton("Yönet")
-        templates_btn.clicked.connect(lambda: TemplatesDialog(window).exec())
-        STORE.changed.connect(self._show_templates)
+        templates_btn = QPushButton("Düzenle")
+        templates_btn.clicked.connect(lambda: (run_dialog(TemplatesDialog(window)), self._show_templates()))
         self._show_templates()
 
         # Güncelleme
@@ -2291,6 +2311,7 @@ class MainWindow(QMainWindow):
         global STORE
         STORE = TemplateStore(self.settings)
         STORE.editor = lambda video: self.open_template_editor(video=video)
+        STORE.changed.connect(self._templates_changed)
         default_out = Path(QStandardPaths.writableLocation(QStandardPaths.DownloadLocation)) / APP_NAME
         self.out_dir = Path(self.settings.value("output_dir", str(default_out)))
         self.monthly = self.settings.value("monthly", True, type=bool)
@@ -2307,7 +2328,7 @@ class MainWindow(QMainWindow):
         self.subtitle = QLabel()
         self.subtitle.setObjectName("muted")
         settings_btn = QPushButton("⚙  Ayarlar")
-        settings_btn.clicked.connect(lambda: SettingsDialog(self).exec())
+        settings_btn.clicked.connect(lambda: run_dialog(SettingsDialog(self)))
         # Yeni sürüm varken Ayarlar butonunun köşesinde kırmızı nokta
         self.badge = QLabel(settings_btn)
         self.badge.setObjectName("badge")
@@ -2340,7 +2361,7 @@ class MainWindow(QMainWindow):
         toolbar.addSpacing(6)
         toolbar.addWidget(self.remember)
         toolbar.addSpacing(10)
-        template_label = QLabel("Saat şablonu:")
+        template_label = QLabel("Varsayılan saat şablonu:")
         template_label.setObjectName("muted")
         self.template_combo = TemplateCombo(follow_default=False, current=STORE.default_id)
         self.template_combo.setToolTip("Yeni ve 'Varsayılan' seçili tarihlerde saatin yeri ve boyutu")
@@ -2854,13 +2875,24 @@ class MainWindow(QMainWindow):
         self.toast.say(f"Yeni sürüm hazır ({info.latest})! Güncellemek için bana tıklayın "
                        "ya da Ayarlar'a bakın.", "wave", 7000, on_click=self.open_update)
 
+    def _templates_changed(self):
+        # Şablonlar değişince seçim kutuları ve "aynı tarih aynı şablon" kontrolü güncellenir.
+        # Tek alıcı ana penceredir; silinen satırlar/pencereler sinyale bağlı kalmaz.
+        self.template_combo.reload()
+        for video in self.videos:
+            for row in video.dates:
+                row.template_combo.reload()
+                row.template_id = row.template_combo.current
+            video.validate()
+
     def open_template_editor(self, video=None, template=None):
         """Yeni şablon (ya da template verilirse düzenleme). video yoksa listedeki ilk video önizlemede açılır.
         Kaydedilen şablonu döner; vazgeçilirse None."""
         if video is None:
             video = next((v.path for v in self.videos if v.readable), None)
         dialog = TemplateEditor(self, template=template, video=video)
-        return dialog.template if dialog.exec() == QDialog.Accepted else None
+        saved = run_dialog(dialog) == QDialog.Accepted
+        return dialog.template if saved else None
 
     def copy_report(self):
         QApplication.setOverrideCursor(Qt.WaitCursor)
