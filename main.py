@@ -104,12 +104,12 @@ def find_ffmpeg():
 
 
 class TextRenderer:
-    def __init__(self):
-        self.font = ImageFont.truetype(FONT_PATH, FONT_SIZE)
+    def __init__(self, font_size=FONT_SIZE, padding=PADDING):
+        self.font = ImageFont.truetype(FONT_PATH, font_size)
         left, top, right, bottom = self.font.getbbox(format_ts(datetime(2000, 1, 1)))
-        self.offset = (PADDING - left, PADDING - top)
-        self.w = right - left + 2 * PADDING
-        self.h = bottom - top + 2 * PADDING
+        self.offset = (padding - left, padding - top)
+        self.w = right - left + 2 * padding
+        self.h = bottom - top + 2 * padding
         self.text_bgr = np.array(TEXT_COLOR[::-1], np.float32)
         self.bg_bgr = np.array(BG_COLOR[::-1], np.float32)
         self.cache_text = None
@@ -476,8 +476,14 @@ def video_info(src):
     depth = re.search(r"p(1[02])", pix_fmt or "")
     transfer = (color.group(2) or "") if color else ""
     hdr = "HDR10" if "smpte2084" in transfer else "HLG" if "arib-std-b67" in transfer else None
+    # Telefon videoları döndürme bilgisiyle saklanır; ffmpeg görüntüyü döndürüp öyle işler.
+    # Saatin yeri görünen boyuta göre hesaplandığı için 90/270 derecede genişlik ve yükseklik yer değiştirir.
+    rotation = re.search(r"rotation of (-?[\d.]+) degrees", out[video.start():])
+    width, height = int(video.group(2)), int(video.group(3))
+    if rotation and round(abs(float(rotation.group(1)))) % 180 == 90:
+        width, height = height, width
     return {"duration": int(h) * 3600 + int(mnt) * 60 + float(sec), "codec": video.group(1),
-            "width": int(video.group(2)), "height": int(video.group(3)),
+            "width": width, "height": height,
             "fps": round(float(fps.group(1))) if fps else 0, "bitrate": int(rate.group(1)) if rate else None,
             "pix_fmt": pix_fmt, "bit_depth": int(depth.group(1)) if depth else 8, "hdr": hdr}
 
@@ -486,31 +492,57 @@ def video_duration(src):
     return video_info(src)["duration"]
 
 
-def drawtext_filter(start):
+def style_values(style, width, height):
+    """Saat kutusunun bu videodaki yeri ve boyutu: (yazı px, kutunun sol x, kutunun üst y, iç boşluk).
+
+    style None: "Standart" şablon, AYARLAR'daki sabit piksel değerleri (her çözünürlükte aynı, eskisi gibi).
+    style {"size", "x", "y"}: kayıtlı şablon; değerler videoya oranlıdır: size kısa kenarın (yatay videoda
+    yükseklik, dikey videoda genişlik), x genişliğin, y yüksekliğin kesri. Böylece 1080p'de ayarlanan şablon
+    720p, 4K ya da dikey videoda da aynı yerde, aynı oranda durur.
+    Kutu her zaman görüntünün içinde kalır.
+    """
+    if not style:
+        return FONT_SIZE, MARGIN_LEFT, MARGIN_TOP, PADDING
+    font_px = max(8, round(style["size"] * min(width, height)))
+    # Kutu (ffmpeg'in yazısı PIL ölçüsünden biraz geniş çıkar, %6 pay) videonun genişliğine sığmıyorsa yazı küçülür
+    per_px = TextRenderer(100, round(100 * PADDING / FONT_SIZE)).w / 100 * 1.06
+    font_px = max(8, min(font_px, int(width * 0.98 / per_px)))
+    padding = max(2, round(font_px * PADDING / FONT_SIZE))
+    box = TextRenderer(font_px, padding)
+    box_w, box_h = round(box.w * 1.06), round(box.h * 1.06)
+    x = min(max(round(style["x"] * width), 0), max(width - box_w, 0))
+    y = min(max(round(style["y"] * height), 0), max(height - box_h, 0))
+    return font_px, x, y, padding
+
+
+def drawtext_filter(start, style=None, width=1920, height=1080):
     # Saati ffmpeg'in kendisi basar: her kare için "başlangıç + videodaki saniye".
     # gmtime kullanıldığı için başlangıç, saat dilimi hesabı yapılmadan olduğu gibi verilir.
+    # style: saat şablonu (bkz. style_values); width/height: videonun görünen boyutu.
+    font_px, left, top, padding = style_values(style, width, height)
     epoch = int((start - datetime(1970, 1, 1)).total_seconds())
     font = Path(FONT_PATH).as_posix().replace(":", "\\:")
     text = f"%{{pts\\:gmtime\\:{epoch}\\:%d-%m-%Y %a %H\\\\\\:%M\\\\\\:%S}}"
     color = "0x%02x%02x%02x" % TEXT_COLOR
     box = "0x%02x%02x%02x@%.2f" % (*BG_COLOR, BG_OPACITY)
-    return (f"drawtext=fontfile='{font}':text='{text}':fontsize={FONT_SIZE}:fontcolor={color}:"
-            f"box={1 if BG_OPACITY > 0 else 0}:boxcolor={box}:boxborderw={PADDING}:"
-            f"x={MARGIN_LEFT + PADDING}:y={MARGIN_TOP + PADDING}")
+    return (f"drawtext=fontfile='{font}':text='{text}':fontsize={font_px}:fontcolor={color}:"
+            f"box={1 if BG_OPACITY > 0 else 0}:boxcolor={box}:boxborderw={padding}:"
+            f"x={left + padding}:y={top + padding}")
 
 
 def encode(src, tmp, start, duration, profile, hw_decode, on_progress, should_stop, timeout=None, kbps=6000,
-           stats=None):
+           stats=None, style=None, size=(1920, 1080)):
     # hw_decode None ise ayarın kendi tercihi kullanılır. timeout: bu kadar saniyede bitmezse ffmpeg kapatılır
     # (sürücü takılıp hiç çıktı vermese bile). kbps: çıktının bit hızı tavanı (target_kbps).
     # stats verilirse teşhis için doldurulur: videoyu hangi okuyucu (decoder) ve donanım (hwaccel) okudu.
+    # style: saat şablonu, size: videonun görünen (döndürülmüş) boyutu.
     family, args, prefers_hw = PROFILES[profile]
     args = [*args, *rate_args(family, kbps)]
     cmd = [find_ffmpeg(), "-y", "-hide_banner", "-loglevel", "level+info", "-nostats",
            "-progress", "pipe:1", "-stats_period", "0.25"]
     if prefers_hw if hw_decode is None else hw_decode:
         cmd += ["-hwaccel", "auto"]  # videoyu da mümkünse grafik birimi çözsün
-    cmd += ["-i", str(src), "-map", "0:v:0", "-vf", drawtext_filter(start), *args,
+    cmd += ["-i", str(src), "-map", "0:v:0", "-vf", drawtext_filter(start, style, *size), *args,
             "-an", "-movflags", "+faststart", str(tmp)]
     with tempfile.TemporaryFile() as err:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, creationflags=NO_WINDOW,
@@ -553,9 +585,10 @@ def encode(src, tmp, start, duration, profile, hw_decode, on_progress, should_st
             stats["hwaccel"] = hwaccel.group(1) if hwaccel else None
 
 
-def process(src, dst, start, on_progress=None, should_stop=None, stats=None):
+def process(src, dst, start, on_progress=None, should_stop=None, stats=None, style=None):
     # on_progress(oran): 0-1 arası ilerleme. should_stop(): True dönerse iş iptal edilir.
     # Hangi kodlayıcıyla yapıldığını döner ("qsv", "cpu"...). stats: bkz. encode().
+    # style: saat şablonu; None = Standart (bkz. style_values).
     info = video_info(src)
     duration, kbps = info["duration"], target_kbps(info)
 
@@ -571,7 +604,8 @@ def process(src, dst, start, on_progress=None, should_stop=None, stats=None):
     try:
         for i, (prof, hw_decode) in enumerate(attempts):
             try:
-                encode(src, tmp, start, duration, prof, hw_decode, on_progress, should_stop, kbps=kbps, stats=stats)
+                encode(src, tmp, start, duration, prof, hw_decode, on_progress, should_stop, kbps=kbps, stats=stats,
+                       style=style, size=(info["width"], info["height"]))
                 tmp.replace(dst)
                 if not on_progress:
                     print()

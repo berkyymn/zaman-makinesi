@@ -31,6 +31,21 @@ def fake_ssim(reference, encoded, timeout=None):
 main.ssim = fake_ssim
 
 
+class FakeClock:
+    """Ölçümün okuduğu saat: sahte kodlayıcı gerçekten beklemez, bu saati ileri sarar.
+    Böylece test bilgisayarın o anki yükünden etkilenmez ve her seferinde aynı sonucu verir."""
+    now = 0.0
+    monotonic = staticmethod(time.monotonic)  # ölçümün toplam süre sınırı gerçek saatle kalır
+    sleep = staticmethod(time.sleep)
+
+    def perf_counter(self):
+        return self.now
+
+
+clock = FakeClock()
+main.time = clock
+
+
 def fake_encoder(speeds, broken=(), sizes=None):
     """Her ayar, verilen "gerçek zamanın kaç katı" hızında ilerleme bildirir ve verilen boyutta dosya yazar.
     Bazıları hata verir."""
@@ -40,9 +55,9 @@ def fake_encoder(speeds, broken=(), sizes=None):
         called.append(key)
         if key in broken:
             raise RuntimeError("bozuk")
-        time.sleep(0.3)  # her ayarın sabit hazırlık süresi: ölçüme katılmamalı
+        clock.now += 0.3  # her ayarın sabit hazırlık süresi: ölçüme katılmamalı
         for i in range(1, 21):
-            time.sleep(duration / speeds[key] / 20)
+            clock.now += duration / speeds[key] / 20
             on_progress(i / 20)
         Path(tmp).write_bytes(b"x" * (sizes or {}).get(key, 1000))
 
@@ -50,7 +65,7 @@ def fake_encoder(speeds, broken=(), sizes=None):
 
 
 cache = Path(tempfile.mkdtemp()) / "hiz.json"
-main.TUNE_SAMPLE_SECONDS = 10  # sahte süreler (oranlar gerçek değil; ölçüm titreşimi az olsun diye 10)
+main.TUNE_SAMPLE_SECONDS = 20
 
 # 1) Intel grafik var: denemede işlemci çok hızlı görünse bile işlemci hiç ölçülmez, seçilmez
 main.encode, called = fake_encoder({"qsv": 40, "qsv_fast": 44, "qsv_lp": 52, "cpu": 200, "cpu_hwdec": 150})
@@ -61,7 +76,7 @@ check("grafik varken işlemci ölçülmez", not any(k.startswith("cpu") for k in
 check("grafik ayarları arasından en hızlısı seçilir", main._encoder == "qsv_lp")
 
 # 2) %10 kuralı: sadece biraz daha hızlı olan, daha az bilinen ayara geçilmez
-main.encode, called = fake_encoder({"qsv": 40, "qsv_fast": 41, "qsv_lp": 41.5})  # en fazla %4 fark
+main.encode, called = fake_encoder({"qsv": 40, "qsv_fast": 40.4, "qsv_lp": 40.8})  # en fazla %2 fark
 r, _ = main.tune(cache, ["cpu", "qsv"])
 check("%10'dan az fark için güvenli ayarda kalınır", main._encoder == "qsv")
 

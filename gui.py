@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 import traceback
+import uuid
 from contextlib import contextmanager
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
@@ -25,13 +26,14 @@ from pathlib import Path
 from string import Template
 
 import cv2
-from PySide6.QtCore import (QEasingCurve, QParallelAnimationGroup, QPauseAnimation, QPoint, QPointF,
+from PySide6.QtCore import (QEasingCurve, QObject, QParallelAnimationGroup, QPauseAnimation, QPoint, QPointF,
                             QPropertyAnimation, QSequentialAnimationGroup, QRectF, QSettings, QStandardPaths, Qt,
                             QThread, QTimer, QUrl, QVariantAnimation, Signal)
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QImage, QPainter, QPainterPath, QPalette, QPen, QPixmap
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QDialog, QFileDialog, QFrame,
-                               QGraphicsDropShadowEffect, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
-                               QProgressBar, QPushButton, QScrollArea, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
+                               QGraphicsDropShadowEffect, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel,
+                               QLineEdit, QMainWindow, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSlider,
+                               QToolButton, QVBoxLayout, QWidget)
 
 import main
 import updater
@@ -122,6 +124,15 @@ QToolButton:disabled { color: $disabled_text; }
 QToolButton#remove { color: $muted; font-size: 16px; padding: 2px 8px; }
 QToolButton#remove:hover { background: $danger_soft; color: $danger; }
 QCheckBox { spacing: 8px; }
+QComboBox { border: 1px solid $border; border-radius: 8px; padding: 5px 10px; background: $field; color: $text; }
+QComboBox:hover { border-color: $primary; }
+QComboBox::drop-down { border: none; width: 24px; }
+QComboBox::down-arrow { image: url("$arrow"); width: 10px; height: 6px; }
+QComboBox:disabled { background: $readonly; color: $disabled_text; }
+QToolButton#arrow { border: 1px solid $border; border-radius: 8px; min-width: 36px; min-height: 30px;
+                    font-size: 14px; color: $text; background: $card; }
+QToolButton#arrow:hover { background: $soft; border-color: $primary; }
+QToolButton#arrow:pressed { background: $primary; color: $on_primary; }
 QProgressBar { border: none; background: $track; border-radius: 3px; }
 QProgressBar::chunk { background: $primary; border-radius: 3px; }
 #dropZone { border: 2px dashed $border; border-radius: 12px; }
@@ -154,7 +165,13 @@ def apply_theme(choice):
         palette.setColor(QPalette.Disabled, role, QColor(theme["disabled_text"]))
     app.setPalette(palette)
     mono = "Consolas" if sys.platform == "win32" else "Menlo"
-    app.setStyleSheet(STYLE.substitute(theme, mono=mono))
+    # Seçim kutularının oku temanın yazı rengiyle çizilir (stil verilen kutuda Qt'nin kendi oku kaybolur)
+    arrow = Path(tempfile.gettempdir()) / f"zaman-makinesi-ok-{theme['text'][1:]}.svg"
+    if not arrow.exists():
+        arrow.write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="6" viewBox="0 0 10 6">'
+                         f'<path d="M1 1l4 4 4-4" fill="none" stroke="{theme["text"]}" stroke-width="1.6" '
+                         f'stroke-linecap="round" stroke-linejoin="round"/></svg>', encoding="utf-8")
+    app.setStyleSheet(STYLE.substitute(theme, mono=mono, arrow=arrow.as_posix()))
     for w in app.topLevelWidgets():
         w.update()
 
@@ -452,10 +469,12 @@ def month_folder(start):
     return f"{start:%Y-%m} {MONTHS[start.month - 1]}"
 
 
-def output_path(out_dir, src, start, monthly=True):
+def output_path(out_dir, src, start, monthly=True, template=None):
     # Ör. Zaman Makinesi/2026-10 Ekim/deniz_kenari_12_10_2026_14_30_00.mp4
+    # Standart dışı bir saat şablonuyla: …_14_30_00_Şablon-1.mp4 (aynı video + tarih farklı şablonla karışmasın)
     folder = out_dir / month_folder(start) if monthly else out_dir
-    return folder / f"{src.stem}_{start:%d_%m_%Y_%H_%M_%S}.mp4"
+    suffix = "_" + re.sub(r"[^\w-]+", "-", template).strip("-") if template else ""
+    return folder / f"{src.stem}_{start:%d_%m_%Y_%H_%M_%S}{suffix}.mp4"
 
 
 # =============================================================================
@@ -1036,6 +1055,519 @@ class DateEdit(QLineEdit):
             QTimer.singleShot(0, self, lambda: self.setCursorPosition(0))
 
 
+# =============================================================================
+# Saat şablonları: saatin yeri ve boyutu
+# =============================================================================
+
+STANDARD = ""  # "Standart" şablonun kimliği: AYARLAR'daki sabit görünüm, silinemez/değiştirilemez
+STORE = None   # TemplateStore; MainWindow kurar
+
+
+class TemplateStore(QObject):
+    """Kayıtlı saat şablonları ve ana ekranda seçilen varsayılan (QSettings'te JSON olarak).
+
+    Şablon: {"id", "name", "size", "x", "y"}; size kısa kenarın, x genişliğin, y yüksekliğin kesri
+    (bkz. main.style_values). editor: yeni şablon açan işlev (MainWindow.open_template_editor).
+    """
+    changed = Signal()
+
+    def __init__(self, settings):
+        super().__init__()
+        self.settings = settings
+        try:
+            self.items = json.loads(settings.value("templates", "[]"))
+        except (TypeError, ValueError):
+            self.items = []
+        self.default_id = settings.value("default_template", STANDARD) or STANDARD
+        if not self.get(self.default_id):
+            self.default_id = STANDARD
+        self.editor = None
+
+    def get(self, tid):
+        return next((t for t in self.items if t["id"] == tid), None)
+
+    def name(self, tid):
+        t = self.get(tid)
+        return t["name"] if t else "Standart"
+
+    def style(self, tid):
+        t = self.get(tid)
+        return {k: t[k] for k in ("size", "x", "y")} if t else None
+
+    def next_name(self):
+        names = {t["name"] for t in self.items}
+        n = 1
+        while f"Şablon {n}" in names:
+            n += 1
+        return f"Şablon {n}"
+
+    def unique_name(self, name, tid):
+        # Aynı adlı başka şablon varsa sonuna sayı eklenir; "Standart" adı ayrılmıştır
+        name = name.strip() or self.next_name()
+        taken = {t["name"] for t in self.items if t["id"] != tid} | {"Standart"}
+        base, n = name, 2
+        while name in taken:
+            name = f"{base} ({n})"
+            n += 1
+        return name
+
+    def save(self, template):
+        self.items = [t for t in self.items if t["id"] != template["id"]] + [template]
+        self.items.sort(key=lambda t: t.get("created", 0))
+        self._persist()
+
+    def delete(self, tid):
+        self.items = [t for t in self.items if t["id"] != tid]
+        if self.default_id == tid:
+            self.default_id = STANDARD
+        self._persist()
+
+    def set_default(self, tid):
+        self.default_id = tid if self.get(tid) else STANDARD
+        self._persist()
+
+    def _persist(self):
+        self.settings.setValue("templates", json.dumps(self.items, ensure_ascii=False))
+        self.settings.setValue("default_template", self.default_id)
+        self.changed.emit()
+
+
+class TemplateCombo(QComboBox):
+    """Saat şablonu seçimi. follow_default=True (tarih satırları): ilk seçenek "Varsayılan (…)", ana ekrandaki
+    seçime uyar. Son seçenek "+ Yeni şablon…" düzenleyiciyi açar; kaydedilen şablon seçilir."""
+    chosen = Signal(object)  # şablon kimliği; follow_default'ta None = varsayılana uy
+    NEW = "__new__"
+
+    def __init__(self, follow_default, current=None):
+        super().__init__()
+        self.follow_default = follow_default
+        self.current = current if not follow_default else None
+        self.video = None  # yeni şablon açılırken önizlemede gösterilecek video
+        self.setFocusPolicy(Qt.ClickFocus)  # Tab sadece tarih alanları arasında gezsin
+        self.setMinimumWidth(150)
+        STORE.changed.connect(self.reload)
+        self.activated.connect(self._picked)
+        self.reload()
+
+    def reload(self):
+        if not self.follow_default:
+            self.current = STORE.default_id
+        self.blockSignals(True)
+        self.clear()
+        if self.follow_default:
+            self.addItem(f"Varsayılan ({STORE.name(STORE.default_id)})", None)
+        self.addItem("Standart", STANDARD)
+        for t in STORE.items:
+            self.addItem(t["name"], t["id"])
+        self.addItem("+ Yeni şablon…", self.NEW)
+        if self.current is not None and not STORE.get(self.current) and self.current != STANDARD:
+            self.current = None if self.follow_default else STANDARD  # silinen şablon
+        index = self.findData(self.current)
+        self.setCurrentIndex(max(index, 0))
+        self.blockSignals(False)
+
+    def _picked(self, index):
+        data = self.itemData(index)
+        if data == self.NEW:
+            self.reload()  # seçim, düzenleyici kapanana kadar eski haline döner
+            template = STORE.editor(self.video) if STORE.editor else None
+            if not template:
+                return
+            data = template["id"]
+        self.current = data
+        self.reload()
+        self.chosen.emit(data)
+
+
+class PreviewCanvas(QLabel):
+    """Düzenleyicideki video karesi; saat kutusu fareyle sürüklenebilir."""
+    dragged = Signal(float, float)  # kutunun yeni sol-üst köşesi, görüntü pikseli
+    pressed = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.setAlignment(Qt.AlignCenter)
+        self.setMinimumSize(640, 360)
+        self.setObjectName("thumb")
+        self.scale = 1.0
+        self.origin = QPointF(0, 0)  # gösterilen resmin etiket içindeki sol üst köşesi
+        self.box = QRectF()          # kutunun görüntü pikseli cinsinden yeri
+        self.grab_offset = None
+        self.setCursor(Qt.OpenHandCursor)
+
+    def to_image(self, pos):
+        return QPointF((pos.x() - self.origin.x()) / self.scale, (pos.y() - self.origin.y()) / self.scale)
+
+    def mousePressEvent(self, event):
+        if not self.pixmap() or self.pixmap().isNull():
+            return
+        point = self.to_image(event.position())
+        # Kutunun içinden tutulursa tutulan yerden; dışına tıklanırsa kutu oraya gelir
+        self.grab_offset = point - self.box.topLeft() if self.box.contains(point) else QPointF(0, 0)
+        self.setCursor(Qt.ClosedHandCursor)
+        self.pressed.emit()
+        self.mouseMoveEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.grab_offset is None:
+            return
+        point = self.to_image(event.position()) - self.grab_offset
+        self.dragged.emit(point.x(), point.y())
+
+    def mouseReleaseEvent(self, event):
+        self.grab_offset = None
+        self.setCursor(Qt.OpenHandCursor)
+
+
+class TemplateEditor(QDialog):
+    """Yeni ya da mevcut saat şablonu: videonun ilk karesinde saatin yerini ve boyutunu canlı ayarlama."""
+    STEP = 0.005  # ok başına kayma (görüntünün %0,5'i)
+
+    def __init__(self, parent, template=None, video=None):
+        super().__init__(parent)
+        self.setWindowTitle("Saat şablonu")
+        self.setAcceptDrops(True)
+        self.is_new = template is None
+        self.template = dict(template) if template else {
+            "id": uuid.uuid4().hex, "name": STORE.next_name(), "created": time.time(),
+            # Başlangıç: Standart görünümün 1080p'deki karşılığı (video yüklenince o videoya göre)
+            "size": main.FONT_SIZE / 1080, "x": main.MARGIN_LEFT / 1920, "y": main.MARGIN_TOP / 1080}
+        self.frame = None
+        self.renderers = {}
+        self.sample = main.format_ts(datetime.now().replace(microsecond=0))
+
+        self.name = QLineEdit(self.template["name"])
+        self.name.setMaxLength(30)
+        self.name.setPlaceholderText("Şablonun adı")
+        name_row = QHBoxLayout()
+        name_label = QLabel("Adı")
+        name_label.setObjectName("rowTitle")
+        name_row.addWidget(name_label)
+        name_row.addWidget(self.name, 1)
+
+        self.canvas = PreviewCanvas()
+        self.canvas.dragged.connect(self._dragged)
+        self.canvas.pressed.connect(self.setFocus)
+        self.empty = QLabel("Saati yerleştirmek için bir video seçin\nya da buraya sürükleyip bırakın")
+        self.empty.setAlignment(Qt.AlignCenter)
+        self.empty.setObjectName("muted")
+        pick = QPushButton("Video seç")
+        pick.clicked.connect(self._pick_video)
+        self.video_name = QLabel()
+        self.video_name.setObjectName("small")
+        video_row = QHBoxLayout()
+        video_row.addWidget(self.video_name, 1)
+        video_row.addWidget(pick)
+
+        # Konum: oklar (basılı tutunca kayar), dört köşe
+        def arrow(text, dx, dy, tip):
+            b = QToolButton(text=text)
+            b.setObjectName("arrow")
+            b.setToolTip(tip)
+            b.setAutoRepeat(True)
+            b.setAutoRepeatDelay(250)
+            b.setAutoRepeatInterval(40)
+            b.clicked.connect(lambda: self._nudge(dx, dy))
+            return b
+
+        pad = QGridLayout()
+        pad.setSpacing(4)
+        pad.addWidget(arrow("▲", 0, -1, "Yukarı"), 0, 1)
+        pad.addWidget(arrow("◀", -1, 0, "Sola"), 1, 0)
+        pad.addWidget(arrow("▶", 1, 0, "Sağa"), 1, 2)
+        pad.addWidget(arrow("▼", 0, 1, "Aşağı"), 2, 1)
+        corners = QGridLayout()
+        corners.setSpacing(6)
+        for i, (text, cx, cy) in enumerate((("Sol üst", 0, 0), ("Sağ üst", 1, 0), ("Sol alt", 0, 1), ("Sağ alt", 1, 1))):
+            b = QPushButton(text)
+            b.setObjectName("corner")
+            b.clicked.connect(lambda _=False, cx=cx, cy=cy: self._corner(cx, cy))
+            corners.addWidget(b, i // 2, i % 2)
+
+        # Boyut
+        self.size_label = QLabel()
+        self.slider = QSlider(Qt.Horizontal)
+        self.slider.setRange(15, 120)  # kısa kenarın binde 15'i ile 120'si
+        self.slider.setValue(round(self.template["size"] * 1000))
+        self.slider.valueChanged.connect(self._resize)
+        smaller = QToolButton(text="−")
+        smaller.setObjectName("arrow")
+        smaller.setAutoRepeat(True)
+        smaller.clicked.connect(lambda: self.slider.setValue(self.slider.value() - 1))
+        bigger = QToolButton(text="+")
+        bigger.setObjectName("arrow")
+        bigger.setAutoRepeat(True)
+        bigger.clicked.connect(lambda: self.slider.setValue(self.slider.value() + 1))
+        size_row = QHBoxLayout()
+        size_row.addWidget(smaller)
+        size_row.addWidget(self.slider, 1)
+        size_row.addWidget(bigger)
+
+        def section(text):
+            label = QLabel(text)
+            label.setObjectName("rowTitle")
+            return label
+
+        hint = QLabel("Kutuyu fareyle sürükleyebilir, klavyedeki ok tuşlarını da kullanabilirsiniz.")
+        hint.setObjectName("small")
+        hint.setWordWrap(True)
+        side = QVBoxLayout()
+        side.setSpacing(8)
+        side.addWidget(section("Yeri"))
+        side.addLayout(pad)
+        side.addSpacing(4)
+        side.addLayout(corners)
+        side.addSpacing(12)
+        side.addWidget(section("Yazı boyutu"))
+        side.addLayout(size_row)
+        side.addWidget(self.size_label)
+        side.addSpacing(8)
+        side.addWidget(hint)
+        side.addStretch()
+        side_box = QWidget()
+        side_box.setFixedWidth(230)
+        side_box.setLayout(side)
+
+        preview = QVBoxLayout()
+        preview.addWidget(self.canvas, 1)
+        preview.addWidget(self.empty, 1)
+        preview.addLayout(video_row)
+        body = QHBoxLayout()
+        body.setSpacing(18)
+        body.addLayout(preview, 1)
+        body.addWidget(side_box)
+
+        info = QLabel("ⓘ  Videonuzun ilk karesi gösteriliyor. Saat, bu şablonu seçtiğiniz her videoda aynı yere, "
+                      "videonun boyutuna oranlı olarak basılır.")
+        info.setObjectName("info")
+        info.setWordWrap(True)
+        cancel = QPushButton("Vazgeç")
+        cancel.clicked.connect(self.reject)
+        save = QPushButton("Kaydet")
+        save.setObjectName("primary")
+        save.clicked.connect(self._save)
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        buttons.addWidget(cancel)
+        buttons.addWidget(save)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 18, 22, 18)
+        layout.setSpacing(12)
+        title = QLabel("Yeni saat şablonu" if self.is_new else "Saat şablonunu düzenle")
+        title.setObjectName("dialogTitle")
+        layout.addWidget(title)
+        layout.addLayout(name_row)
+        layout.addWidget(info)
+        layout.addLayout(body, 1)
+        layout.addLayout(buttons)
+        self.resize(1000, 640)
+
+        if video:
+            self.load_video(Path(video))
+        self._render()
+
+    # --- video ---
+    def load_video(self, path):
+        frame, _ = read_first_frame(path)
+        if frame is None:
+            self.video_name.setText(f"⚠  {path.name} açılamadı")
+            return
+        first = self.frame is None
+        self.frame = frame
+        h, w = frame.shape[:2]
+        if self.is_new and first:
+            # Yeni şablon, bu videoda Standart görünümün olduğu yerden başlar
+            self.template.update(size=main.FONT_SIZE / min(w, h), x=main.MARGIN_LEFT / w, y=main.MARGIN_TOP / h)
+            self.slider.blockSignals(True)
+            self.slider.setValue(round(self.template["size"] * 1000))
+            self.slider.blockSignals(False)
+        self.video_name.setText(f"Önizleme: {path.name} · {w}x{h}")
+        self._render()
+
+    def _pick_video(self):
+        exts = " ".join(f"*{e}" for e in sorted(main.VIDEO_EXTS))
+        file, _ = QFileDialog.getOpenFileName(self, "Video seç", "", f"Videolar ({exts})")
+        if file:
+            self.load_video(Path(file))
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        files = [Path(u.toLocalFile()) for u in event.mimeData().urls() if u.isLocalFile()]
+        video = next((f for f in files if f.suffix.lower() in main.VIDEO_EXTS), None)
+        if video:
+            self.load_video(video)
+
+    # --- ayarlama ---
+    def _size_px(self):
+        h, w = self.frame.shape[:2] if self.frame is not None else (1080, 1920)
+        return w, h
+
+    def _box(self):
+        w, h = self._size_px()
+        font_px, x, y, padding = main.style_values(self.template, w, h)
+        r = self.renderers.setdefault((font_px, padding), main.TextRenderer(font_px, padding))
+        return font_px, x, y, r
+
+    def _nudge(self, dx, dy):
+        self.template["x"] = min(max(self.template["x"] + dx * self.STEP, 0.0), 1.0)
+        self.template["y"] = min(max(self.template["y"] + dy * self.STEP, 0.0), 1.0)
+        self._clamp()
+        self._render()
+
+    def _corner(self, cx, cy):
+        w, h = self._size_px()
+        _, _, _, r = self._box()
+        margin = 0.02
+        self.template["x"] = margin if cx == 0 else 1 - margin - r.w * 1.06 / w
+        self.template["y"] = margin * w / h if cy == 0 else 1 - margin * w / h - r.h * 1.06 / h
+        self._clamp()
+        self._render()
+
+    def _dragged(self, px, py):
+        w, h = self._size_px()
+        self.template["x"], self.template["y"] = px / w, py / h
+        self._clamp()
+        self._render()
+
+    def _resize(self, value):
+        # Kutu, yakın olduğu kenara yapışık büyür/küçülür: sağ alttaki kutu büyüyünce köşede kalır
+        w, h = self._size_px()
+        _, x0, y0, r0 = self._box()
+        right, bottom = x0 + r0.w / 2 > w / 2, y0 + r0.h / 2 > h / 2
+        self.template["size"] = value / 1000
+        _, _, _, r1 = self._box()
+        if right:
+            self.template["x"] = (x0 + r0.w - r1.w) / w
+        if bottom:
+            self.template["y"] = (y0 + r0.h - r1.h) / h
+        self._clamp()
+        self._render()
+
+    def _clamp(self):
+        # Saklanan değer de kutunun görüntü içinde kaldığı yer olsun (oklar kenarda boşa basılmasın)
+        w, h = self._size_px()
+        _, x, y, _ = self._box()
+        self.template["x"], self.template["y"] = x / w, y / h
+
+    def keyPressEvent(self, event):
+        moves = {Qt.Key_Left: (-1, 0), Qt.Key_Right: (1, 0), Qt.Key_Up: (0, -1), Qt.Key_Down: (0, 1)}
+        if event.key() in moves and not self.name.hasFocus():
+            self._nudge(*moves[event.key()])
+        else:
+            super().keyPressEvent(event)
+
+    def _render(self):
+        has = self.frame is not None
+        self.canvas.setVisible(has)
+        self.empty.setVisible(not has)
+        font_px, x, y, r = self._box()
+        self.size_label.setText(f"{font_px} px" + (" (bu videoda)" if has else " (1080p videoda)"))
+        if not has:
+            return
+        image = self.frame.copy()
+        r.draw(image, self.sample, x, y)
+        pix = frame_to_pixmap(image)
+        area = self.canvas.size()
+        shown = pix.scaled(area.width(), area.height(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        self.canvas.scale = shown.width() / pix.width()
+        self.canvas.origin = QPointF((area.width() - shown.width()) / 2, (area.height() - shown.height()) / 2)
+        self.canvas.box = QRectF(x, y, r.w, r.h)
+        self.canvas.setPixmap(shown)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        QTimer.singleShot(0, self, self._render)
+
+    def _save(self):
+        self.template["name"] = STORE.unique_name(self.name.text(), self.template["id"])
+        self.template = {k: (round(v, 4) if isinstance(v, float) and k != "created" else v)
+                         for k, v in self.template.items()}
+        STORE.save(self.template)
+        self.accept()
+
+
+class TemplatesDialog(QDialog):
+    """Ayarlar'dan açılan şablon listesi: yeni, düzenle, sil."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.main = window
+        self.setWindowTitle("Saat şablonları")
+        self.setMinimumWidth(480)
+        self.rows = QVBoxLayout()
+        self.rows.setSpacing(0)
+        box = QFrame()
+        box.setObjectName("settingsList")
+        box.setLayout(self.rows)
+        new = QPushButton("+  Yeni şablon")
+        new.clicked.connect(lambda: window.open_template_editor())
+        close = QPushButton("Kapat")
+        close.setObjectName("primary")
+        close.clicked.connect(self.accept)
+        bottom = QHBoxLayout()
+        bottom.addWidget(new)
+        bottom.addStretch()
+        bottom.addWidget(close)
+        title = QLabel("Saat şablonları")
+        title.setObjectName("dialogTitle")
+        sub = QLabel("Saatin videodaki yerini ve boyutunu şablon olarak kaydedin. Ana ekranda varsayılanı,\n"
+                     "her tarihin yanında da o çıktı için şablonu seçebilirsiniz.")
+        sub.setObjectName("muted")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 18, 22, 18)
+        layout.setSpacing(12)
+        layout.addWidget(title)
+        layout.addWidget(sub)
+        layout.addWidget(box)
+        layout.addLayout(bottom)
+        layout.setSizeConstraint(QVBoxLayout.SetMinimumSize)
+        STORE.changed.connect(self._fill)
+        self._fill()
+
+    def _fill(self):
+        while self.rows.count():
+            item = self.rows.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        entries = [None] + STORE.items
+        for i, t in enumerate(entries):
+            if i:
+                line = QFrame()
+                line.setObjectName("divider")
+                line.setFixedHeight(1)
+                self.rows.addWidget(line)
+            row = QWidget()
+            h = QHBoxLayout(row)
+            h.setContentsMargins(16, 10, 12, 10)
+            tid = t["id"] if t else STANDARD
+            name = QLabel(STORE.name(tid) + ("  · varsayılan" if STORE.default_id == tid else ""))
+            name.setObjectName("rowTitle")
+            h.addWidget(name, 1)
+            if t is None:
+                fixed = QLabel("Uygulamanın kendi görünümü")
+                fixed.setObjectName("small")
+                h.addWidget(fixed)
+            else:
+                edit = QToolButton(text="Düzenle")
+                edit.clicked.connect(lambda _=False, t=t: self.main.open_template_editor(template=t))
+                remove = QToolButton(text="Sil")
+                remove.setObjectName("cancel")
+                remove.clicked.connect(lambda _=False, t=t: self._delete(t))
+                h.addWidget(edit)
+                h.addWidget(remove)
+            self.rows.addWidget(row)
+
+    def _delete(self, t):
+        if ask(self, "Şablonu sil", f"“{t['name']}” silinsin mi?",
+               "Bu şablonu seçmiş tarihler varsayılan şablona döner. Daha önce üretilmiş videolar değişmez.",
+               "Sil", "Vazgeç", default_yes=False):
+            STORE.delete(t["id"])
+
+
 class DateRow(QWidget):
     changed = Signal()
     completed = Signal(str)          # geçerli bir tarih yazıldı
@@ -1055,6 +1587,10 @@ class DateRow(QWidget):
         self.output = None
 
         self.edit = DateEdit()
+        self.template_id = None  # None = ana ekrandaki varsayılan şablona uy
+        self.template_combo = TemplateCombo(follow_default=True)
+        self.template_combo.setToolTip("Bu çıktıda saatin yeri ve boyutu (saat şablonu)")
+        self.template_combo.chosen.connect(self._template_chosen)
         self.edit.textChanged.connect(self._on_edit)
         self.edit.editingFinished.connect(self._on_leave)
         self.edit.returnPressed.connect(lambda: self.next_requested.emit(self))
@@ -1081,6 +1617,7 @@ class DateRow(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
         layout.addWidget(self.edit)
+        layout.addWidget(self.template_combo)
         layout.addSpacing(10)
         layout.addWidget(self.buddy)
         layout.addWidget(self.bar)
@@ -1103,6 +1640,15 @@ class DateRow(QWidget):
             return datetime.strptime(self.edit.text(), DATE_FORMAT)
         except ValueError:
             return None
+
+    def effective_template(self):
+        return STORE.default_id if self.template_id is None else self.template_id
+
+    def _template_chosen(self, tid):
+        self.template_id = tid
+        if self.state in (ERROR, CANCELLED):
+            self.state = READY
+        self.changed.emit()
 
     def is_job(self):
         return not self.is_empty() and not self.problem
@@ -1149,6 +1695,7 @@ class DateRow(QWidget):
     def render(self):
         finished = self.state in (DONE, EXISTS)
         self.edit.setReadOnly(self.locked or finished)
+        self.template_combo.setEnabled(not (self.locked or finished))
         visible_problem = self.problem and (self.touched or len(self.digits()) == 14)
         repolish(self.edit, "invalid", bool(visible_problem))
 
@@ -1267,6 +1814,7 @@ class VideoRow(QFrame):
         layout.addLayout(dates, 1)
 
         self.add_btn.setVisible(self.readable)
+        STORE.changed.connect(self.validate)
         if self.readable:
             self.add_date()
 
@@ -1278,6 +1826,7 @@ class VideoRow(QFrame):
         row.completed.connect(self.date_completed)
         row.next_requested.connect(self.next_requested)
         row.cancel_requested.connect(self.cancel_requested)
+        row.template_combo.video = self.path
         self.dates.append(row)
         self.date_list.addWidget(row)
         if focus:
@@ -1325,11 +1874,11 @@ class VideoRow(QFrame):
                 row.problem = "Tarih eksik"
             elif value is None:
                 row.problem = "Geçersiz tarih"
-            elif value in seen:
-                row.problem = "Bu tarih zaten ekli"
+            elif (value, row.effective_template()) in seen:
+                row.problem = "Bu tarih bu şablonla zaten ekli"
             else:
                 row.problem = ""
-                seen.add(value)
+                seen.add((value, row.effective_template()))
             row.render()
         self.update_buttons()
         self.changed.emit()
@@ -1374,7 +1923,7 @@ class Worker(QThread):
 
     def __init__(self, jobs):
         super().__init__()
-        self.jobs = jobs  # [(DateRow, kaynak, hedef, başlangıç, üzerine_yaz)]
+        self.jobs = jobs  # [(DateRow, kaynak, hedef, başlangıç, üzerine_yaz, saat şablonu)]
         self.stopped = False
         self.skipped = set()  # sıradan çıkarılan satırlar (çalışansa o an durdurulur)
 
@@ -1389,7 +1938,7 @@ class Worker(QThread):
             self._run()
 
     def _run(self):
-        for row, src, dst, start, overwrite in self.jobs:
+        for row, src, dst, start, overwrite, style in self.jobs:
             if self.stopped:
                 return
             if row in self.skipped:
@@ -1409,12 +1958,14 @@ class Worker(QThread):
             # Teşhis için sadece teknik bilgi: dosya adı/klasör/tarih yok
             record = {"time": f"{datetime.now():%d.%m %H:%M}", "res": f"{info.get('width', '?')}x{info.get('height', '?')}",
                       "fps": info.get("fps"), "codec": info.get("codec"), "duration": round(info.get("duration", 0)),
-                      "source_kbps": info.get("bitrate"), "bit_depth": info.get("bit_depth"), "hdr": info.get("hdr")}
+                      "source_kbps": info.get("bitrate"), "bit_depth": info.get("bit_depth"), "hdr": info.get("hdr"),
+                      "template": "özel" if style else "standart"}
             details = {}
             try:
                 used = main.process(src, dst, start,
                              on_progress=lambda f, row=row: self.progress.emit(row, f),
-                             should_stop=lambda row=row: self.stopped or row in self.skipped, stats=details)
+                             should_stop=lambda row=row: self.stopped or row in self.skipped, stats=details,
+                             style=style)
                 elapsed = max(time.monotonic() - began, 0.1)
                 took = duration_text(max(round(elapsed), 1))
                 speed = round(info.get("duration", 0) / elapsed, 1)
@@ -1523,6 +2074,13 @@ class SettingsDialog(QDialog):
         self.speed_timer.timeout.connect(self._show_speed)
         self._show_speed()
 
+        # Saat şablonları
+        self.templates_note = QLabel()
+        templates_btn = QPushButton("Yönet")
+        templates_btn.clicked.connect(lambda: TemplatesDialog(window).exec())
+        STORE.changed.connect(self._show_templates)
+        self._show_templates()
+
         # Güncelleme
         self.update_status = QLabel()
         self.update_status.setObjectName("small")
@@ -1539,6 +2097,7 @@ class SettingsDialog(QDialog):
             ("Çıktı klasörü", self.out_path, out_buttons),
             ("Aylara göre klasörle", self.explain, self.monthly),
             ("Hızlandırma", self.speed_note, speed_row),
+            ("Saat şablonları", self.templates_note, templates_btn),
             ("Güncelleme", self.update_status, self.update_btn),
         )
         for i, (title, sub, control) in enumerate(items):
@@ -1642,6 +2201,11 @@ class SettingsDialog(QDialog):
         self.main.set_monthly(on)
         self._refresh()
 
+    def _show_templates(self):
+        count = len(STORE.items)
+        self.templates_note.setText(f"{count} kayıtlı şablon · varsayılan: {STORE.name(STORE.default_id)}"
+                                    if count else "Saatin yerini ve boyutunu kendiniz ayarlayın")
+
     def _show_speed(self):
         key = main._encoder
         if key is None:
@@ -1724,6 +2288,9 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(900, 520)
         self.setAcceptDrops(True)
         self.settings = QSettings("ZamanMakinesi", "ZamanMakinesi")
+        global STORE
+        STORE = TemplateStore(self.settings)
+        STORE.editor = lambda video: self.open_template_editor(video=video)
         default_out = Path(QStandardPaths.writableLocation(QStandardPaths.DownloadLocation)) / APP_NAME
         self.out_dir = Path(self.settings.value("output_dir", str(default_out)))
         self.monthly = self.settings.value("monthly", True, type=bool)
@@ -1772,6 +2339,14 @@ class MainWindow(QMainWindow):
         toolbar.addWidget(self.add_btn)
         toolbar.addSpacing(6)
         toolbar.addWidget(self.remember)
+        toolbar.addSpacing(10)
+        template_label = QLabel("Saat şablonu:")
+        template_label.setObjectName("muted")
+        self.template_combo = TemplateCombo(follow_default=False, current=STORE.default_id)
+        self.template_combo.setToolTip("Yeni ve 'Varsayılan' seçili tarihlerde saatin yeri ve boyutu")
+        self.template_combo.chosen.connect(STORE.set_default)
+        toolbar.addWidget(template_label)
+        toolbar.addWidget(self.template_combo)
         toolbar.addStretch()
         toolbar.addWidget(self.clear_done_btn)
         toolbar.addWidget(self.clear_btn)
@@ -1877,6 +2452,7 @@ class MainWindow(QMainWindow):
         self.clock.set_spinning(running)
 
         self.add_btn.setEnabled(not running)
+        self.template_combo.setEnabled(not running)
         self.clear_btn.setEnabled(not running and bool(self.videos))
         self.clear_done_btn.setVisible(not running and done > 0)
 
@@ -2124,7 +2700,7 @@ class MainWindow(QMainWindow):
             return
 
         rows = [(v, d) for v in self.videos for d in v.dates if d.is_pending()]
-        existing = [(v, d) for v, d in rows if output_path(self.out_dir, v.path, d.value(), self.monthly).exists()]
+        existing = [(v, d) for v, d in rows if self.job_output(v, d).exists()]
         overwrite = False
         if existing:
             lines = [f"•  {v.path.name}: {d.edit.text()}" for v, d in existing[:8]]
@@ -2153,6 +2729,11 @@ class MainWindow(QMainWindow):
                    "Yer açıp tekrar deneyebilir ya da Ayarlar'dan çıktı klasörünü başka bir diske alabilirsiniz.",
                    "Yine de başla", "Vazgeç", default_yes=False)
 
+    def job_output(self, video, row):
+        tid = row.effective_template()
+        return output_path(self.out_dir, video.path, row.value(), self.monthly,
+                           None if tid == STANDARD else STORE.name(tid))
+
     def start_jobs(self, overwrite=False):
         jobs, used = [], set()
         for video in self.videos:
@@ -2160,13 +2741,13 @@ class MainWindow(QMainWindow):
                 if not row.is_pending():
                     continue
                 start = row.value()
-                dst = output_path(self.out_dir, video.path, start, self.monthly)
+                dst = self.job_output(video, row)
                 if dst in used:
                     row.set_state(ERROR, message="Aynı adlı başka bir video aynı tarihle var")
                     continue
                 used.add(dst)
                 row.set_state(QUEUED, output=dst)
-                jobs.append((row, video.path, dst, start, overwrite))
+                jobs.append((row, video.path, dst, start, overwrite, STORE.style(row.effective_template())))
         if not jobs:
             self.refresh()
             return
@@ -2272,6 +2853,14 @@ class MainWindow(QMainWindow):
         self.set_update_available(info)
         self.toast.say(f"Yeni sürüm hazır ({info.latest})! Güncellemek için bana tıklayın "
                        "ya da Ayarlar'a bakın.", "wave", 7000, on_click=self.open_update)
+
+    def open_template_editor(self, video=None, template=None):
+        """Yeni şablon (ya da template verilirse düzenleme). video yoksa listedeki ilk video önizlemede açılır.
+        Kaydedilen şablonu döner; vazgeçilirse None."""
+        if video is None:
+            video = next((v.path for v in self.videos if v.readable), None)
+        dialog = TemplateEditor(self, template=template, video=video)
+        return dialog.template if dialog.exec() == QDialog.Accepted else None
 
     def copy_report(self):
         QApplication.setOverrideCursor(Qt.WaitCursor)

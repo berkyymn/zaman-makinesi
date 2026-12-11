@@ -305,6 +305,59 @@ check("ölçüm: süre dolunca güvenli varsayılan seçildi ve kaydedildi",
       and "Güvenli" in w.tune_overlay.title.text())
 check("ölçüm: iptal butonu yok", not hasattr(w.tune_overlay, "skip"))
 
+# --- Saat şablonları ---------------------------------------------------------------------
+import cv2
+check("şablon: başta sadece Standart var", gui.STORE.items == [] and gui.STORE.default_id == gui.STANDARD)
+ed = gui.TemplateEditor(w, video=files[0]); ed.show(); pump(300)
+x0 = ed.template["x"]
+ed._nudge(1, 0); pump()
+check("şablon: sağ ok kutuyu sağa kaydırır", ed.template["x"] > x0)
+ed._corner(1, 1); ed.slider.setValue(70); pump(200)
+font_px, bx, by, pad = gui.main.style_values(ed.template, 1280, 720)
+box = gui.main.TextRenderer(font_px, pad)
+check("şablon: sağ alt köşeye konup büyütülünce köşede kalır, görüntünün içinde",
+      font_px > 40 and 1240 <= bx + box.w * 1.06 <= 1281 and 690 <= by + box.h * 1.06 <= 721)
+shot(ed, "14_sablon_duzenleyici.png")
+ed._save(); pump()
+tpl = gui.STORE.items[0] if gui.STORE.items else {}
+check("şablon: 'Şablon 1' adıyla kaydedildi", tpl.get("name") == "Şablon 1")
+check("şablon: ana ekrandaki seçimde görünüyor", w.template_combo.findData(tpl.get("id")) >= 0)
+
+w.clear_finished(); pump(300)
+for v in list(w.videos):
+    w.remove_video(v)
+pump(300)
+w.remember.setChecked(False)
+w.add_paths([files[0]]); pump(300); tv = w.videos[-1]
+tv.dates[0].edit.setText("03.03.2026 03:03:03"); tv.add_date(); tv.dates[1].edit.setText("03.03.2026 03:03:03"); pump()
+check("şablon: aynı tarih aynı şablonla iki kez eklenemez", tv.dates[1].problem.startswith("Bu tarih"))
+tv.dates[1].template_combo.current = tpl["id"]; tv.dates[1].template_combo.reload(); tv.dates[1]._template_chosen(tpl["id"]); pump()
+check("şablon: aynı tarih farklı şablonla eklenebilir", tv.dates[1].problem == "")
+shot(w, "15_sablon_satirlar.png")
+answers[:] = [True, True]; w.run_or_stop(); pump(100); wait_worker(w)
+std_out = gui.output_path(w.out_dir, tv.path, tv.dates[0].value())
+tpl_out = gui.output_path(w.out_dir, tv.path, tv.dates[1].value(), True, "Şablon 1")
+check("şablon: iki ayrı çıktı, şablonlunun adında şablon var",
+      std_out.exists() and tpl_out.exists() and tpl_out.name.endswith("_Şablon-1.mp4"))
+
+def dark(path, x, y, w_, h_):
+    cap = cv2.VideoCapture(str(path)); ok, fr = cap.read(); cap.release()
+    return ok and fr[y:y + h_, x:x + w_].mean() < 40
+
+# Kutunun üst kenarındaki iç boşluk (yazı yok, düz siyah) kontrol edilir
+check("şablon: Standart çıktıda kutu sol üstte", dark(std_out, 26, 61, 40, 2))
+check("şablon: şablonlu çıktıda kutu sağ altta, sol üst boş", dark(tpl_out, bx + 4, by + 1, 40, 2)
+      and not dark(tpl_out, 26, 61, 40, 2))
+
+tv.add_date(); pump()
+gui.STORE.set_default(tpl["id"]); pump()
+check("şablon: varsayılan değişince yeni tarih 'Varsayılan (Şablon 1)' gösterir",
+      tv.dates[-1].template_combo.currentText() == "Varsayılan (Şablon 1)"
+      and tv.dates[-1].effective_template() == tpl["id"])
+gui.STORE.delete(tpl["id"]); pump()
+check("şablon: silinince varsayılan Standart'a döner", gui.STORE.default_id == gui.STANDARD
+      and w.template_combo.currentData() == gui.STANDARD and tv.dates[-1].effective_template() == gui.STANDARD)
+
 # --- Teşhis bilgisi --------------------------------------------------------------------
 stats = gui.load_stats()
 check("teşhis: biten işler kaydedildi", stats["total_jobs"] >= 3 and stats["jobs"][0]["result"] == "tamam"

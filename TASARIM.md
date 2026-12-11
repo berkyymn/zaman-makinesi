@@ -63,10 +63,10 @@ Windows masaüstü uygulaması.
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
 │ (saat) 3 video · 5 çıktı  2 / 5 tamamlandı · 1 hata             [⚙ Ayarlar•] │
-│ [+ Video ekle] ☐ Yeni videolara son girilen tarihi yaz  [Bitenleri temizle] [Hepsini temizle] │
+│ [+ Video ekle] ☐ Yeni videolara son girilen tarihi yaz  Saat şablonu: [Standart ▾]  [Bitenleri temizle] [Hepsini temizle] │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ [kare] toplanti.mp4  [12.10.2026 14:30:00] (okey veren adam) Tamamlandı · 42 sn sürdü   Göster │
-│        02:14 · 1080p [13.10.2026 09:00:00] (koşan adam) ███░░ %42 · 12 sn          ✕ İptal │
+│ [kare] toplanti.mp4  [12.10.2026 14:30:00] [Varsayılan (Standart) ▾] (okey veren adam) Tamamlandı · 42 sn sürdü   Göster │
+│        02:14 · 1080p [13.10.2026 09:00:00] [Şablon 1 ▾] (koşan adam) ███░░ %42 · 12 sn          ✕ İptal │
 │        Kaldır        + Tarih ekle   ✕ İptal                                       │
 │ [kare] sahne.mov     [31.02.2026 25:00:00]  Geçersiz tarih                        │
 ├──────────────────────────────────────────────────────────────────────────┤
@@ -94,7 +94,9 @@ Windows masaüstü uygulaması.
 - **Tab** ekrandaki sırayla bir sonraki tarih alanına, **Enter** bir sonraki *boş* tarih alanına geçer.
   Butonlar Tab ile gezilmez.
 - Sorunlu alan kırmızı çerçeve + sebep: "Geçersiz tarih", "Tarih eksik" (alandan çıkınca ya da çalıştırınca),
-  "Bu tarih zaten ekli" (aynı videoda). Boş alan iş sayılmaz, hata da değildir.
+  "Bu tarih bu şablonla zaten ekli" (aynı videoda aynı tarih + aynı saat şablonu; farklı şablonla aynı tarih
+  serbesttir). Boş alan iş sayılmaz, hata da değildir.
+- Tarihin yanında **saat şablonu** seçimi vardır (bkz. bölüm 5).
 - Gelecekteki bir tarih sarı "⚠ Gelecekte bir tarih, doğru mu?" uyarısı verir; işi engellemez.
 - **+ Tarih ekle** yeni boş alan açar. Yanındaki kırmızı **✕ İptal** en alttaki tarihi kaldırır; sadece en
   alttaki tarih bitmemişse ve videoda birden çok tarih varsa görünür, işlem sırasında gizlenir.
@@ -164,6 +166,7 @@ sağda ayar):
 | Çıktı klasörü | yol (ortadan kısaltılmış) + **Aç** + **Değiştir** (işlem sürerken pasif) |
 | Aylara göre klasörle | onay kutusu; altında "Ör. 2026-10 Ekim klasörüne…" / "Kapalı: hepsi doğrudan…" |
 | Hızlandırma | kısa ad "⚡ Intel Quick Sync" / "⚡ NVIDIA NVENC" / "⚡ AMD AMF" / "⚙️ İşlemci" + **Yeniden ölç**; altında "Bu bilgisayar için ölçülüp seçildi · düşük güç" |
+| Saat şablonları | "2 kayıtlı şablon · varsayılan: Şablon 1" + **Yönet** (bkz. bölüm 5) |
 | Güncelleme | "Son kontrol: bugün 14:07" + **Denetle**; yeni sürüm varsa "🎉 Yeni sürüm hazır: 1.0.8" + mavi **Şimdi güncelle** |
 
 Altta **Hata kaydını aç**, **Teşhis bilgisini kopyala** (bağlantılar) ve **Kapat**. Ayarlar butonunda yeni sürüm
@@ -171,9 +174,56 @@ varken kırmızı nokta olur. Pencere en az 580 px'tir; yazı tipi büyük bilgi
 yazı kırpılmasın diye kendiliğinden genişler.
 
 Saklanan ayarlar (QSettings `ZamanMakinesi/ZamanMakinesi`): `theme`, `output_dir`, `monthly`,
-`last_input_dir`, `last_update_check`.
+`last_input_dir`, `last_update_check`, `templates` (saat şablonları, JSON), `default_template`.
 
-## 5. Hız: video işleme ve en hızlı ayar
+## 5. Saat şablonları (saatin yeri ve boyutu)
+
+Müşteri isteği (1.0.15): saatin yerini ve yazı boyutunu kullanıcı ayarlayabilsin, farklı ayarları kaydedip
+videoya göre seçebilsin.
+
+- **Standart** şablon: uygulamanın kendi görünümü (`main.py` AYARLAR: 30 px, sol 24 / üst 60 px, her çözünürlükte
+  aynı piksel). Değiştirilemez, silinemez. Hiç şablon oluşturulmazsa her şey eskisi gibi çalışır.
+- **Kayıtlı şablon** `{id, name, size, x, y}`: değerler **videoya oranlıdır** (`main.style_values`):
+  `size` kısa kenarın (yatayda yükseklik, dikeyde genişlik), `x` genişliğin, `y` yüksekliğin kesri. 1080p'de
+  sağ alta konan şablon 720p, 4K ve dikey videoda da sağ altta, aynı oranda durur. Siyah kutu (iç boşluk
+  `PADDING/FONT_SIZE` oranında) yazıyla birlikte büyür/küçülür.
+- **Her zaman görüntünün içinde:** yazı videonun genişliğine sığmayacaksa küçültülür; kutu kenardan taşacaksa
+  içeri itilir (ffmpeg yazısı PIL ölçüsünden ~%6 geniş, pay bırakılır). Telefon videolarının döndürme bilgisi
+  okunur; yer, görünen (döndürülmüş) boyuta göre hesaplanır.
+- **Ad:** yeni şablon "Şablon 1", "Şablon 2"… diye önerilir; değiştirilebilir (en çok 30 karakter). Aynı ad
+  varsa sonuna "(2)" eklenir; "Standart" adı ayrılmıştır.
+
+### Şablon düzenleyici
+- Açıldığı yerler: ana ekrandaki **Saat şablonu** seçiminde ya da bir tarihin şablon seçiminde
+  **"+ Yeni şablon…"**; Ayarlar → Saat şablonları → **Yönet** → **+ Yeni şablon** / **Düzenle**.
+- Önizlemede **videonun ilk karesi** gösterilir: tarih satırından açılınca o video, değilse listedeki ilk video;
+  liste boşsa "Bir video seçin ya da buraya sürükleyip bırakın" + **Video seç**. Video değiştirilebilir.
+- Yeni şablon, o videoda **Standart görünümün olduğu yerden** başlar.
+- **Yeri:** ▲ ◀ ▶ ▼ okları (her basış görüntünün %0,5'i; basılı tutunca kayar), **Sol üst / Sağ üst / Sol alt /
+  Sağ alt** (kenardan %2 boşlukla), kutuyu **fareyle sürükleme** (kutunun dışına tıklanırsa kutu oraya gelir)
+  ve klavyedeki ok tuşları.
+- **Yazı boyutu:** kaydırıcı + **− / +** (kısa kenarın ‰15–‰120'si); altında "50 px (bu videoda)". Kutu, yakın
+  olduğu kenara yapışık büyür/küçülür (sağ alttaki kutu büyüyünce köşede kalır).
+- Her değişiklik önizlemede **anında** görünür (saat, gerçek işlemle aynı yazı tipi ve kutuyla çizilir).
+- **[Vazgeç] [Kaydet]**. Kaydedilen şablon, açıldığı seçim kutusunda hemen seçilir.
+
+### Seçim
+- **Ana ekran → "Saat şablonu:"** = **varsayılan** (saklanır, `default_template`); işlem sürerken kilitlidir.
+- **Her tarihin yanında** seçim kutusu: ilk seçenek **"Varsayılan (…)"** (ana ekrandaki seçime uyar; ana ekranda
+  değişince bunlar da değişir), sonra **Standart**, kayıtlı şablonlar ve **"+ Yeni şablon…"**. Kullanıcı hiçbir
+  şey seçmezse bütün tarihler varsayılanla işlenir. Biten ya da işlenen satırda kilitlidir.
+- Aynı videoya aynı tarih farklı şablonlarla eklenebilir; her biri ayrı çıktıdır.
+- **Çıktı adı:** Standart'ta değişmez; şablonluda sonuna şablon adı eklenir:
+  `deniz_kenari_12_10_2026_14_30_00_Şablon-1.mp4` (boşluk ve işaretler "-" olur).
+
+### Yönetme ve silme
+- Ayarlar → Saat şablonları → **Yönet**: Standart (sabit) + kayıtlı şablonlar, her birinde **Düzenle** / **Sil**.
+- Silme onay ister ("…silinsin mi?" **[Sil] [Vazgeç]**, varsayılan Vazgeç). Silinen şablonu seçmiş tarihler
+  "Varsayılan"a döner; silinen şablon varsayılansa varsayılan Standart olur. Üretilmiş videolar değişmez.
+- Teşhis raporunda her iş için şablon türü (`standart` / `özel`) kaydedilir (ad değil).
+- Hız ölçümü (`tune`) Standart görünümle yapılır; şablonlar ölçümü etkilemez (`TUNE_VERSION` değişmedi).
+
+## 6. Hız: video işleme ve en hızlı ayar
 
 - Saat, ffmpeg'in `drawtext` filtresiyle basılır. Okuma + yazı + sıkıştırma **tek ffmpeg sürecinde** yapılır.
 - **Aday ayarlar** (`main.PROFILES`), aile sırasıyla:
@@ -247,7 +297,7 @@ Saklanan ayarlar (QSettings `ZamanMakinesi/ZamanMakinesi`): `theme`, `output_dir
   GT 710/730/1030, **MX serisi (MX150–MX550; i5-1135G7 + MX450'li bilgisayarda görüldü)**, RX 6400/6500 XT.
   Bu kartlar listede görünür ama "Çalışan kodlayıcılar"da yer almaz; bu doğrudur.
 
-## 6. Teşhis bilgisi (kullanıcıdan teknik veri)
+## 7. Teşhis bilgisi (kullanıcıdan teknik veri)
 
 - **Sunucu yok, izin sorulmaz.** Sadece teknik veriler **yerelde** tutulur; kullanıcı istediğinde panoya kopyalar
   ve WhatsApp/e-posta ile geliştiriciye gönderir. Geliştirici bunları değerlendirip ölçüm kurallarını düzeltir.
@@ -275,7 +325,7 @@ Saklanan ayarlar (QSettings `ZamanMakinesi/ZamanMakinesi`): `theme`, `output_dir
     01.11 17:01 · 1920x1080 60fps h264 10 dk 11 sn 5196 kb/s · qsv_lp · 2 dk 47 sn sürdü · 3.7x · boyut 0.97x · tavan 5196 kb/s · okuyucu h264 (native) + d3d11va · tamam
   ```
 
-## 7. Bilinçli kararlar ve ertelenenler
+## 8. Bilinçli kararlar ve ertelenenler
 
 Gerçek kullanımdan veri gelmeden büyük değişiklik yapılmaz. Aşağıdakiler bilerek **yapılmadı**; yeniden
 açma ölçütü yazılıdır.
@@ -297,9 +347,9 @@ açma ölçütü yazılıdır.
   paketinde `libdav1d` yok (yazılım okuyucu olarak yavaş `libaom` / yerleşik `av1` var); donanım okuyucu
   (`av1_qsv`, `av1_d3d11va`) devreye girmemiş olabilir. Rapordaki "okuyucu" alanı sebebi gösterecek; okuyucu
   yazılımsa AV1'de donanım okuyucu (yedekli) zorlanır.
-- **Sunucu / otomatik veri gönderimi — yapılmadı.** Teşhis raporu sadece elle kopyalanır (bölüm 6).
+- **Sunucu / otomatik veri gönderimi — yapılmadı.** Teşhis raporu sadece elle kopyalanır (bölüm 7).
 
-## 8. Güncelleme
+## 9. Güncelleme
 
 - Her yayında GitHub Release'e `version.json` konur:
   `{"latest", "min_supported", "url", "sha256", "notes"}`.
@@ -317,7 +367,7 @@ açma ölçütü yazılıdır.
   güncellenemez.
 - GitHub'ın "latest" linki birkaç dakika önbellekte kalabilir; yeni sürüm herkese birkaç dakika içinde ulaşır.
 
-## 9. Zaman Adam ve animasyonlar
+## 10. Zaman Adam ve animasyonlar
 
 - **Zaman Adam:** uygulama simgesinin (mavi kare, kadran, geri dönen ok) kollu bacaklı, yüzlü hali. Pozlar:
   `run` (koşar), `wave` (el sallar), `ok` (bir kez zıplayıp başparmağını kaldırır, sonra durur),
@@ -326,7 +376,7 @@ açma ölçütü yazılıdır.
 - Yeni satırlar yumuşakça belirir; silinen tarih/video solup kapanarak gider.
 - Açık ve koyu tema renkleri `gui.LIGHT` / `gui.DARK`; kendi kendini çizen parçalar `theme`'den okur.
 
-## 10. Dağıtım
+## 11. Dağıtım
 
 - Depo: `github.com/berkyymn/zaman-makinesi` (public, MIT lisans). Kişisel hesap.
 - Kullanıcıya verilen tek link (hep en son sürüm):
@@ -340,7 +390,7 @@ açma ölçütü yazılıdır.
 - Kullanıcı verileri (`%LOCALAPPDATA%\Zaman Makinesi\`): `zaman-makinesi.log` (hata kaydı, ~3 MB'ı geçmez),
   `hiz-olcumu.json` (en hızlı ayar), `istatistik.json` (teşhis için son 50 işin teknik bilgisi).
 
-## 11. Sürüm yayınlama kontrol listesi
+## 12. Sürüm yayınlama kontrol listesi
 
 Her yayında **sırayla, eksiksiz**:
 
@@ -368,7 +418,7 @@ Her yayında **sırayla, eksiksiz**:
 7. **Derlemeyi izle:** GitHub Actions'ta "Paketlenmiş uygulamayı dene" adımı geçmeli (Türkçe dosya adı,
    işleme, hız ölçümü). Sonra `releases/download/vX.Y.Z/version.json` kontrol edilir.
 
-## 12. Dosyalar
+## 13. Dosyalar
 
 | Dosya | Görev |
 |---|---|

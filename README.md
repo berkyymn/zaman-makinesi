@@ -20,7 +20,11 @@ Yönetici izni gerekmez. Yeni sürüm çıktığında uygulama açılışta habe
 2. Her videonun yanına başlangıç tarihini yazın: `GG.AA.YYYY SS:DD:SS`.
    **Enter** sizi bir sonraki boş tarihe götürür.
    Aynı videodan farklı tarihlerle birden çok çıktı için **+ Tarih ekle**.
-3. **Videoları işle**'ye tıklayın. Bitenlerin yanında ✓ çıkar, **Göster** dosyayı açar.
+3. **Videoları işle**'ye tıklayın. Biten videonun yanında Zaman Adam başparmağını kaldırır, **Göster** dosyayı açar.
+
+**Saatin yeri ve boyutu:** Ana ekrandaki **Saat şablonu** seçiminden **+ Yeni şablon…** deyin. Videonuzun ilk
+karesinde saati oklarla, köşe butonlarıyla ya da fareyle yerleştirip boyutunu ayarlayın ve kaydedin. Seçtiğiniz
+şablon varsayılan olur; tek bir tarih için farklı şablonu tarihin yanındaki seçimden seçebilirsiniz.
 
 Çıktılar `İndirilenler\Zaman Makinesi` içinde, videoya basılan tarihin ayına göre
 klasörlenir: `2026-10 Ekim\deniz_kenari_12_10_2026_14_30_00.mp4`.
@@ -44,7 +48,7 @@ hem arayüz hem komut satırı bunları kullanır. Arayüz kuralları için [TAS
 
 ### Yeni sürüm yayınlama
 
-[TASARIM.md](TASARIM.md) içindeki **Sürüm yayınlama kontrol listesi**ni (bölüm 11) eksiksiz uygulayın:
+[TASARIM.md](TASARIM.md) içindeki **Sürüm yayınlama kontrol listesi**ni (bölüm 12) eksiksiz uygulayın:
 belge, testler, `TUNE_VERSION` kararı, `version.py`, `release.json`, etiket ve derlemenin takibi.
 Etiket gönderilince GitHub Actions Windows'ta derler, paketi test eder, kurulum dosyasını ve
 `version.json`'u Releases'a yükler. İndirme linki hep aynı kalır ve en son sürümü verir.
