@@ -1,4 +1,4 @@
 {
-  "min_supported": "1.0.14",
-  "notes": "Zorunlu güncelleme: çıktı dosyaları girdi videonuzla yaklaşık aynı boyutta, hız ölçümü görüntü kalitesini de karşılaştırıyor. Teşhis raporu artık videonun renk bilgisini ve nasıl okunduğunu da içeriyor."
+  "min_supported": "1.0.15",
+  "notes": "Saatin yerini ve yazı boyutunu artık siz ayarlayabilirsiniz: \"Varsayılan saat şablonu\" seçiminden yeni şablon oluşturun, videonuzun ilk karesinde saati yerleştirip kaydedin. Her tarih için ayrı şablon da seçebilirsiniz."
 }
